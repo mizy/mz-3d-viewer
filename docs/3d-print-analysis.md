@@ -24,14 +24,14 @@ A 的首版范围：单个刚性打印件、水平刚性桌面、固定摆放姿
 
 | 现有入口                                                    | 当前职责                           | 本功能中的复用方式          |
 | ------------------------------------------------------- | ------------------------------ | ------------------ |
-| `src/loaders/openFiles.ts` 的 `parseOne`                 | 按文件格式分派解析                      | 沿用导入流程             |
-| `src/loaders/types.ts` 的 `ParsedModel`                  | 提供 `format`、Three.js `root`、警告 | 从现有 `root` 获取几何    |
+| `src/viewer/parseOne.ts` 的 `parseOne`                 | 按文件格式分派解析                      | 沿用导入流程             |
+| `src/loaders/mesh/types.ts` 的 `ParsedModel`                  | 提供 `format`、Three.js `root`、警告 | 从现有 `root` 获取几何    |
 | `src/viewer/stage.ts` 的 `Stage.addModel`、`Stage.active` | 模型生命周期、当前模型                    | 挂接当前模型的分析输入、结果和图层  |
 | `Stage.selectPart`、`src/ui/entities.ts`                 | 零件选择和高亮                        | 复用整件/零件选择语义；补充表面拾取 |
 | `Stage.setExplode`、`explodeParts`                       | 展开与精确还原局部矩阵                    | 进入分析时结束展开动画并还原装配位置 |
 | `Stage.setSection`                                      | 视觉裁剪                           | 分析使用完整几何，首版分析时关闭裁剪 |
 | `src/ui/app.ts` 的 `createApp`                           | DOM 与 Stage 接线                 | 添加分析入口、输入、结果和提示    |
-| `src/viewer/edges.ts` 的 `createEdges`                   | Worker、数组副本传输、取消               | 参考其实现方式处理较大分析任务    |
+| `src/renderer/geometry/buildEdges.ts` 的 `createEdges`                   | Worker、数组副本传输、取消               | 参考其实现方式处理较大分析任务    |
 | `disposeObject`、`Stage.removeModel`                     | 资源释放                           | 清理分析图层、任务与结果       |
 
 代码事实：

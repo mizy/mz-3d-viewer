@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "storybook/preview-api";
 import { createModelViewer, type ModelViewer, type ViewerOptions } from "../src/lib";
-import type { ParsedModel } from "../src/loaders/types";
+import type { ParsedModel } from "../src/loaders/mesh/types";
 
 /** Sample paths are relative to Storybook's `/samples/` static directory. */
 export const SAMPLES = {

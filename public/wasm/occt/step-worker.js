@@ -2,20 +2,18 @@
  * Classic worker that runs the OpenCascade wasm build (occt-import-js) off the main thread.
  *
  * Protocol (structured clone, typed arrays transferred):
- *   in : { format: "step" | "iges" | "brep", buffer: ArrayBuffer, params: object }
- *   out: { type: "progress", stage: "download" | "tessellate" | "assemble",
+ *   in : { format: "step" | "iges" | "brep", file: File, params: object }
+ *   out: { type: "progress", stage: "read" | "download" | "transfer" | "tessellate" | "assemble",
  *          ratio: number | null, label: string }
  *        { type: "log", text: string }
  *        { type: "error", error: string }
- *        { type: "done", meshes: [{ name, position: Float32Array, normal: Float32Array|null,
- *                                   index: Uint32Array|null, color: [r,g,b],
- *                                   faces: [{ first, last }] }] }
+ *        { type: "chunk" | "done", batches, meshes: [{ name, position: Float32Array,
+ *          normal: Float32Array|null, index: Uint16Array|Uint32Array|null, color: [r,g,b],
+ *          faceRanges: Uint32Array, bounds: number[] }] }
+ * A streamed import transfers its buffers in ordered chunks and ends with an empty done message.
  *
- * Progress honesty: ReadStepFile is one blocking call into wasm with no progress callback, and
- * this worker is frozen for its entire duration, so tessellation cannot report a ratio at all.
- * The stages around it can: the engine download is streamed here (bytes measured) and mesh
- * marshalling counts meshes. `ratio: null` therefore means "alive but unmeasurable", which the
- * UI renders as an indeterminate bar.
+ * The engine exposes boundaries for conversion and tessellation. Each phase runs synchronously
+ * inside Wasm. The mesh callback can post finished geometry before control returns to this worker.
  *
  * This file is intentionally plain JS in public/: it uses importScripts, which module
  * workers cannot, and living in public/ keeps dev and build behaviour identical.
@@ -24,6 +22,7 @@
 /* global occtimportjs */
 
 let enginePromise = null;
+let continueAfterCacheMiss = null;
 
 function post(message, transfer) {
   if (transfer === undefined) {
@@ -42,7 +41,7 @@ function megabytes(bytes) {
 }
 
 /**
- * Pulls the 7.6MB wasm here instead of letting the glue fetch it, so the download has real
+ * Pulls the Wasm here instead of letting the glue fetch it, so the download has real
  * byte progress. The bytes are handed to the module as `wasmBinary`; a failed fetch falls back
  * to the glue's own locateFile path so an unusual cache or MIME setup cannot break importing.
  */
@@ -88,7 +87,7 @@ function loadEngine() {
   if (enginePromise !== null) {
     return enginePromise;
   }
-  progress("download", null, "加载 OpenCascade 引擎（首次约 7.6MB）…");
+  progress("download", null, "加载 OpenCascade 引擎…");
   importScripts("occt-import-js.js");
   const logs = [];
   const options = {
@@ -109,31 +108,45 @@ function loadEngine() {
 }
 
 self.onmessage = async (event) => {
-  const { format, buffer, params } = event.data;
+  if (event.data.type === "cache-miss") {
+    continueAfterCacheMiss?.();
+    continueAfterCacheMiss = null;
+    return;
+  }
+  const { format, file, buffer: legacyBuffer, params, forViewer, streamParts } = event.data;
+  progress("read", null, "读取文件…");
+  const fileBytes = file ? file.arrayBuffer() : Promise.resolve(legacyBuffer);
+  let buffer;
   let engine;
   let logs;
   try {
-    const loaded = await loadEngine();
+    if (forViewer && format === "step" && file?.size >= 16 * 1024 * 1024 && self.crypto?.subtle) {
+      const bytes = await fileBytes;
+      await checkSessionCache(bytes);
+    }
+    const [data, loaded] = await Promise.all([fileBytes, loadEngine()]);
+    buffer = data;
     engine = loaded.engine;
     logs = loaded.logs;
   } catch (error) {
-    post({ type: "error", error: "OpenCascade 引擎加载失败：" + describe(error) });
+    post({ type: "error", error: "文件或 CAD 引擎加载失败：" + describe(error) });
     return;
   }
 
-  progress("tessellate", null, "OpenCascade 细分中…");
   let result;
   try {
     const bytes = new Uint8Array(buffer);
-    if (format === "step") {
-      result = engine.ReadStepFile(bytes, params);
-    } else if (format === "iges") {
-      result = engine.ReadIgesFile(bytes, params);
-    } else if (format === "brep") {
-      result = engine.ReadBrepFile(bytes, params);
+    if (typeof engine.ReadViewerFile === "function") {
+      const stream = streamParts ? createMeshStream() : null;
+      if (stream) params.onMesh = stream.append;
+      result = engine.ReadViewerFile(format, bytes, params, (phase) => {
+        if (phase === "transfer") progress("transfer", null, "OpenCascade 转换 CAD 实体");
+        else progress("tessellate", null, "OpenCascade 生成三角网格");
+      });
+      if (result.success) stream?.flush();
     } else {
-      post({ type: "error", error: "未知 CAD 格式：" + String(format) });
-      return;
+      progress("tessellate", null, "OpenCascade 解析和细分");
+      result = engine.ReadFile(format, bytes, params);
     }
   } catch (error) {
     post({ type: "error", error: "CAD 解析失败：" + describe(error) });
@@ -149,49 +162,136 @@ self.onmessage = async (event) => {
     post({ type: "log", text });
   }
 
+  try {
+    sendMeshes(result.meshes, forViewer);
+  } catch (error) {
+    post({ type: "error", error: "CAD 网格整理失败：" + describe(error) });
+  }
+};
+
+async function checkSessionCache(bytes) {
+  let digest;
+  try {
+    digest = await crypto.subtle.digest("SHA-256", bytes);
+  } catch {
+    return;
+  }
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  // The main thread answers a miss. On a hit it terminates this worker, releasing the input.
+  await new Promise((resolve) => {
+    continueAfterCacheMiss = resolve;
+    post({ type: "fingerprint", fingerprint });
+  });
+}
+
+// Each batch is transferred once. The first drawable batch can reach WebGPU
+// while OCCT is still synchronously tessellating later parts on this worker.
+function createMeshStream() {
+  let pending = [];
+  let indices = 0;
+  let sent = 0;
+  function flush() {
+    if (!pending.length) return;
+    sendMeshes(pending, true, "chunk");
+    sent += indices;
+    pending = [];
+    indices = 0;
+  }
+  return {
+    append(raw) {
+      pending.push(raw);
+      indices += raw.index.length;
+      if ((sent === 0 && indices && (indices >= 3000 || pending.length >= 16)) ||
+          pending.length >= 128 || indices >= 600000) flush();
+    },
+    flush
+  };
+}
+
+function sendMeshes(rawMeshes, forViewer, type = "done") {
   const meshes = [];
-  const transfer = [];
-  const total = result.meshes.length;
+  const total = rawMeshes.length;
   let processed = 0;
-  for (const raw of result.meshes) {
+  for (const raw of rawMeshes) {
+    rawMeshes[processed] = null;
     processed += 1;
-    if (processed % 50 === 0) {
+    if (type === "done" && processed % 50 === 0) {
       progress("assemble", total === 0 ? null : processed / total, "整理网格 " + processed + " / " + total);
     }
-    const position = raw.attributes.position.array;
+    const position = raw.position ?? raw.attributes.position.array;
     if (position.length === 0) {
       continue;
     }
     const positionArray = toFloat32(position);
-    const normalArray = raw.attributes.normal === undefined ? null : toFloat32(raw.attributes.normal.array);
-    const indexArray = raw.index === undefined || raw.index === null ? null : toUint32(raw.index.array);
+    const normal = raw.normal ?? raw.attributes?.normal?.array;
+    const normalArray = normal === undefined ? null : toFloat32(normal);
+    const indices = raw.index?.array ?? raw.index;
+    // Use WebGPU's compact 16-bit index format when every vertex fits.
+    const indexArray = indices == null ? null : toIndices(indices, positionArray.length / 3);
+    const faceRanges = raw.faceRanges ?? legacyFaceRanges(raw.brep_faces ?? []);
 
     meshes.push({
       name: String(raw.name || "face"),
       position: positionArray,
       normal: normalArray,
       index: indexArray,
-      faces: (raw.brep_faces ?? []).map(({ first, last }) => ({ first, last })),
+      faceRanges,
+      bounds: meshBounds(positionArray),
       color: Array.isArray(raw.color) && raw.color.length >= 3 ? [raw.color[0], raw.color[1], raw.color[2]] : [0, 0, 0]
     });
-    transfer.push(positionArray.buffer);
-    if (normalArray !== null) {
-      transfer.push(normalArray.buffer);
-    }
-    if (indexArray !== null) {
-      transfer.push(indexArray.buffer);
-    }
   }
 
-  post({ type: "done", meshes }, transfer);
-};
+  let batches = [];
+  if (meshes.length > 0 && meshes.length < total) {
+    post({ type: "log", text: `${total - meshes.length} 个 CAD 网格没有可显示的三角形` });
+  }
+  const minimumParts = type === "chunk" ? 2 : 64;
+  if (forViewer && meshes.length >= minimumParts) {
+    try {
+      if (!self.packCadBatches) importScripts("cad-batches.js");
+      batches = self.packCadBatches(meshes, minimumParts);
+    } catch (error) {
+      post({ type: "log", text: "使用逐部件渲染：" + describe(error) });
+    }
+  }
+  const transfer = new Set();
+  for (const { position, normal, index, faceRanges } of meshes) {
+    transfer.add(position.buffer);
+    transfer.add(faceRanges.buffer);
+    if (normal !== null) transfer.add(normal.buffer);
+    if (index !== null) transfer.add(index.buffer);
+  }
+  for (const { index } of batches) transfer.add(index.buffer);
+  post({ type, meshes, batches }, [...transfer]);
+}
+
+function legacyFaceRanges(faces) {
+  const ranges = new Uint32Array(faces.length * 2);
+  for (let i = 0; i < faces.length; i++) {
+    ranges[i * 2] = faces[i].first;
+    ranges[i * 2 + 1] = faces[i].last < 0 ? 0xffffffff : faces[i].last;
+  }
+  return ranges;
+}
+
+function meshBounds(positions) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity;
+  let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z);
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
+  }
+  return [x0, y0, z0, x1, y1, z1];
+}
 
 function toFloat32(source) {
   return source instanceof Float32Array ? source : Float32Array.from(source);
 }
 
-function toUint32(source) {
-  return source instanceof Uint32Array ? source : Uint32Array.from(source);
+function toIndices(source, vertexCount) {
+  if (vertexCount <= 65536) return new Uint16Array(source);
+  return source instanceof Uint32Array ? source : new Uint32Array(source);
 }
 
 function describe(error) {

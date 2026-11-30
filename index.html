@@ -45,6 +45,7 @@
         <p>拖入文件，或从本机选择。</p>
         <button id="emptyOpenBtn" class="btn btn-primary" type="button">选择模型</button>
         <button id="demoBtn" class="text-btn" type="button">查看装配示例</button>
+        <button id="pressureDemoBtn" class="text-btn" type="button">查看压力场示例</button>
       </div>
     </div>
     <div id="dragOverlay" class="drag-overlay" hidden><span>释放文件，开始探索</span></div>
@@ -114,6 +115,13 @@
     <p id="measurePrompt"></p>
     <div class="measure-options"><output id="measureValue" aria-live="polite"></output><button id="measureReset" class="text-btn" type="button" disabled>清除</button></div>
   </section>
+  <aside id="pressureLegend" class="pressure-legend glass" aria-label="压力色标" hidden>
+    <div><strong>压力</strong><span id="pressureUnit"></span></div>
+    <div id="pressureRamp" class="pressure-ramp"></div>
+    <div class="pressure-range"><span id="pressureLow"></span><span id="pressureHigh"></span></div>
+    <label><input id="pressureProbe" type="checkbox" checked />点选读数</label>
+    <output id="pressureValue" aria-live="polite"></output>
+  </aside>
   <nav class="tool-dock glass" aria-label="模型工具">
     <button id="styleBtn" class="dock-btn" type="button" aria-pressed="false" title="显示边线" disabled><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>边线</span></button>
     <button id="displayBtn" class="dock-btn" type="button" popovertarget="displayMenu" disabled><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>显示</span></button>
@@ -146,6 +154,19 @@
       <label class="row switch-row">环境反射 <input type="checkbox" id="environmentToggle" checked /></label>
       <label class="row switch-row">浅色背景 <input type="checkbox" id="lightBackground" /></label>
     </section>
+    <details class="panel" id="graphicsDetails"><summary>图形性能</summary>
+      <label class="row">画质模式<select id="graphicsMode" aria-describedby="graphicsHint">
+        <option value="auto" selected>自动</option>
+        <option value="quality">高画质</option>
+        <option value="performance">性能优先</option>
+      </select></label>
+      <p class="panel-note" id="graphicsHint">场景负载较高时简化导航画面，停稳后恢复细节。</p>
+      <dl class="stats" id="graphicsStats" hidden>
+        <dt>视口分辨率</dt><dd id="graphicsResolution"></dd>
+        <dt>绘制调用</dt><dd id="graphicsDrawCalls"></dd>
+        <dt>渲染三角形</dt><dd id="graphicsTriangles"></dd>
+      </dl>
+    </details>
     <details class="panel" id="cameraDetails"><summary>视角操作</summary>
       <label class="row">控制器<select id="controllerSelect" aria-label="相机控制器">
         <option value="orbit" selected>轨道 Orbit</option>
@@ -153,6 +174,18 @@
         <option value="trackball">轨迹球 Trackball</option>
       </select></label>
       <p class="panel-note">轨道围绕目标点旋转、上下受限。旋转球可连续翻转，轨迹球可自由翻滚。控制器适用于两种投影。</p>
+      <div class="view-bookmarks" id="viewBookmarks" hidden>
+        <form class="row" id="saveViewForm">
+          <input id="viewName" type="text" placeholder="视角名称" aria-label="视角名称" maxlength="48" />
+          <button class="text-btn" type="submit">保存视角</button>
+        </form>
+        <div class="row" id="savedViewActions" hidden>
+          <select id="savedViews" aria-label="已保存视角"></select>
+          <button class="text-btn" id="recallViewBtn" type="button">恢复</button>
+          <button class="text-btn" id="deleteViewBtn" type="button" aria-label="删除所选视角">删除</button>
+        </div>
+        <p class="panel-note">保存本次会话中的朝向、缩放与投影。</p>
+      </div>
     </details>
     <details class="panel" id="sectionDetails"><summary>剖面分析</summary>
       <label class="row switch-row">启用剖面 <input type="checkbox" id="sectionToggle" /></label>

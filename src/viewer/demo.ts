@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import type { ParsedModel } from "../loaders/types";
+import type { ParsedModel } from "../loaders/mesh/types";
 
 /** @entry A local, procedural assembly for trying explode without uploading a file. */
 export function createDemo(): ParsedModel {

@@ -1,0 +1,115 @@
+--- a/occt-import-js/src/importer-xcaf.cpp
++++ b/occt-import-js/src/importer-xcaf.cpp
+@@ -118,25 +118,64 @@
+     const Handle (XCAFDoc_ColorTool)& colorTool;
+ };
+ 
++// The XCAF document is complete when export starts. Index its component labels
++// in the same order as ShapeTool::Search, including the first match for duplicates.
++class AssemblyLabels
++{
++public:
++    bool Find (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& tool, TDF_Label& label)
++    {
++        if (!shape.Location ().IsIdentity ()) {
++            if (tool->FindShape (shape, label, Standard_True)) return true;
++            if (!indexed) {
++                TDF_LabelSequence roots;
++                tool->GetShapes (roots);
++                for (int i = 1; i <= roots.Length (); ++i) {
++                    if (!tool->IsAssembly (roots.Value (i))) continue;
++                    TDF_LabelSequence components;
++                    tool->GetComponents (roots.Value (i), components);
++                    for (int j = 1; j <= components.Length (); ++j) {
++                        const TDF_Label& component = components.Value (j);
++                        TopoDS_Shape occurrence = tool->GetShape (component);
++                        if (!occurrence.IsNull () && !byShape.IsBound (occurrence)) byShape.Bind (occurrence, component);
++                    }
++                }
++                indexed = true;
++            }
++            if (byShape.IsBound (shape)) {
++                label = byShape.Find (shape);
++                return true;
++            }
++        }
++        return tool->Search (shape, label, Standard_False, Standard_False, Standard_True);
++    }
++
++private:
++    bool indexed = false;
++    NCollection_DataMap<TopoDS_Shape, TDF_Label, TopTools_ShapeMapHasher> byShape;
++};
++
+ class XcafShapeMesh : public Mesh
+ {
+ public:
+-    XcafShapeMesh (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool) :
++    XcafShapeMesh (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, AssemblyLabels* labels) :
+         Mesh (),
+         shape (shape),
+         shapeTool (shapeTool),
+-        colorTool (colorTool)
++        colorTool (colorTool), labels (labels)
+     {
+ 
+     }
+ 
+     virtual std::string GetName () const override
+     {
++        if (labels) return Label ().IsNull () ? std::string () : GetLabelName (label, shapeTool);
+         return GetShapeName (shape, shapeTool);
+     }
+ 
+     virtual bool GetColor (Color& color) const override
+     {
++        if (labels) return !Label ().IsNull () && GetLabelColor (label, shapeTool, colorTool, color);
+         return GetShapeColor (shape, shapeTool, colorTool, color);
+     }
+ 
+@@ -150,6 +189,18 @@
+     }
+ 
+ private:
++    const TDF_Label& Label () const
++    {
++        if (!lookedUp) {
++            if (!labels->Find (shape, shapeTool, label)) label = TDF_Label ();
++            lookedUp = true;
++        }
++        return label;
++    }
++
++    AssemblyLabels* labels;
++    mutable bool lookedUp = false;
++    mutable TDF_Label label;
+     const TopoDS_Shape& shape;
+     const Handle (XCAFDoc_ShapeTool)& shapeTool;
+     const Handle (XCAFDoc_ColorTool)& colorTool;
+@@ -202,6 +253,8 @@
+ class PartTessellation
+ {
+ public:
++    AssemblyLabels labels;
++
+     explicit PartTessellation (const ImportParams& params) : params (params) {}
+ 
+     void Mesh (const TopoDS_Shape& shape)
+@@ -323,7 +376,7 @@
+         for (TopExp_Explorer ex (shape, TopAbs_SOLID); ex.More (); ex.Next ()) {
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+-            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool);
++            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr);
+             onMesh (outputShapeMesh);
+         }
+ 
+@@ -331,7 +384,7 @@
+         for (TopExp_Explorer ex (shape, TopAbs_SHELL, TopAbs_SOLID); ex.More (); ex.Next ()) {
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+-            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool);
++            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr);
+             onMesh (outputShapeMesh);
+         }
+ 

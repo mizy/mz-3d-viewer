@@ -1,5 +1,5 @@
 import type { Stage, ControllerKind, Projection } from "../viewer/stage";
-import type { CadEngineWarmState } from "../pwa/cadEngineWarm";
+import type { CadEngineWarmState } from "../pwa/appEngine/cadEngineWarm";
 
 export type ViewerTestHooks = {
   stage: Stage;

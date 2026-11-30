@@ -137,7 +137,7 @@ input[type="range"] { accent-color: var(--accent); min-height: 44px; cursor: poi
 .section-axis { display: flex; align-items: center; gap: 6px; min-height: 44px; }
 .section-grid button[aria-pressed="true"] { color: var(--accent); }
 .section-grid input:disabled { opacity: .45; }
-.sidebar { position: fixed; inset: 16px 16px 16px auto; width: 340px; max-width: calc(100% - 32px); max-height: calc(100dvh - 32px); height: fit-content; margin: auto 0; padding: 0 22px 22px; border-radius: 24px; color: var(--text); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #33483e transparent; overscroll-behavior: contain; }
+.sidebar { position: fixed; inset: 16px 16px 16px auto; width: 340px; max-width: calc(100% - 32px); max-height: calc(100dvh - 32px); height: fit-content; margin: auto 0; padding: 0 22px 22px; border-radius: 24px; color: var(--text); overflow-y: auto; scroll-padding-top: 84px; scrollbar-width: thin; scrollbar-color: #33483e transparent; overscroll-behavior: contain; }
 .sidebar::backdrop { background: #02060a2b; }
 .sidebar[open] { animation: panel-in .2s ease-out; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
@@ -156,6 +156,10 @@ details[open] summary { margin-bottom: 12px; }
 select { min-height: 44px; max-width: 65%; padding: 5px 10px; color: var(--text); background: #1b2932; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
 select:disabled { opacity: .35; }
 .panel-note { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+.view-bookmarks { margin-top: 14px; border-top: 1px solid var(--line); }
+.view-bookmarks :is(input, select) { flex: 1; min-width: 0; }
+.view-bookmarks input { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: #121b22; color: var(--text); }
+.view-bookmarks .text-btn { flex-shrink: 0; }
 input { accent-color: var(--accent); }
 .switch-row { justify-content: space-between; }
 input[type="checkbox"] { appearance: none; width: 34px; height: 20px; margin: 0; border-radius: 20px; background: #36434a; position: relative; cursor: pointer; }
@@ -186,6 +190,7 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 .badge-ok, .mono.ok { color: #9dc9b2; }
 .mono.warn { color: #d4bc86; }
 .progress { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: min(380px, calc(100% - 32px)); padding: 18px; border-radius: 18px; z-index: 3; }
+.progress.streaming { top: auto; bottom: var(--dock-clearance); transform: translateX(-50%); }
 .progress-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .progress-track { flex: 1 0 100%; height: 3px; background: #324139; border-radius: 3px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
@@ -259,3 +264,12 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 @media (max-height: 450px) and (min-width: 600px) {
   .entities-panel { height: auto; top: 82px; bottom: 100px; left: 20px; right: auto; width: 280px; overflow: auto; }
 }
+
+.pressure-legend { position: absolute; left: 20px; bottom: var(--dock-clearance); width: min(230px, calc(100% - 40px)); padding: 14px 16px; border-radius: 14px; }
+.pressure-legend > div { display: flex; align-items: baseline; justify-content: space-between; }
+.pressure-legend strong { font-size: 14px; }
+.pressure-legend span, .pressure-legend label { color: var(--muted); font-size: 12px; }
+.pressure-ramp { height: 8px; margin: 10px 0 5px; border-radius: 3px; }
+.pressure-legend label { display: inline-flex; align-items: center; min-height: 36px; gap: 5px; cursor: pointer; }
+.pressure-legend output { margin-left: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.app:has(#measurePanel:not([hidden]), #entitiesPanel:not([hidden]), #materialPanel:popover-open, #explodePanel:popover-open) .pressure-legend { visibility: hidden; }

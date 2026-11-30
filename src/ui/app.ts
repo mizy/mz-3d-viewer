@@ -1,23 +1,32 @@
+import { readPreference, storePreference } from "../pwa/preferences/viewPreferences";
 import type { Stage, DisplayStyle, MeasurementUnit, SectionAxis, ControllerKind, Projection } from "../viewer/stage";
-import { CONTROLLER_LABEL, isControllerKind } from "../viewer/controller";
+import { CONTROLLER_LABEL, isControllerKind } from "../interaction/navigation/controller";
 import { createEntities } from "./entities";
+import { createPressureLegend } from "./pressureLegend";
+import pressureDemo from "../../samples/pressure/plate.vtp?raw";
 import { createInspection } from "./inspection";
 import { createContextMenu } from "./contextMenu";
 import { createNavCube } from "./navCube";
+import { createCameraBookmarks } from "./cameraBookmarks";
 import { createDemo } from "../viewer/demo";
 import { convertLength, DEFAULT_EDGE_WIDTH } from "../viewer/stage";
-import type { MaterialPreset } from "../viewer/appearance";
-import { ACCEPTED_EXTENSIONS, parseOne, primaryFiles } from "../loaders/openFiles";
-import { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/step";
-import { describeError } from "../loaders/gltf";
-import type { ParsedModel } from "../loaders/types";
-import { disposeObject } from "../viewer/dispose";
+import type { MaterialPreset } from "../renderer/geometry/appearance";
+import { importFile } from "../viewer/importFile";
+import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/files/formats";
+import { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cad/step";
+import { describeError } from "../loaders/mesh/gltf";
+import { isGraphicsMode, type GraphicsMode } from "../renderer/frames/navigationQuality";
 import type { ViewerTestHooks } from "./testHooks";
-import { describeWarmState, type CadEngineWarmState } from "../pwa/cadEngineWarm";
+import { describeWarmState, type CadEngineWarmState } from "../pwa/appEngine/cadEngineWarm";
 
 type ToastKind = "info" | "warn" | "error";
 
 const UNIT_LABEL: Record<MeasurementUnit, string> = { mm: "mm", cm: "cm", m: "m", in: "in" };
+const GRAPHICS_HINT: Record<GraphicsMode, string> = {
+  auto: "场景负载较高时简化导航画面，停稳后恢复细节。",
+  quality: "旋转、平移、缩放时也保持完整分辨率和边线。",
+  performance: "导航时降低分辨率并暂隐普通边线，停稳后恢复细节。"
+};
 
 /** Looks up a required element by id; the caller asserts its concrete type (SVG elements included). */
 function el<T extends Element>(id: string): T {
@@ -29,6 +38,7 @@ function el<T extends Element>(id: string): T {
 }
 
 const FORMAT_TITLES: Record<string, string> = {
+  vtp: "VTK PolyData",
   stl: "STL",
   obj: "OBJ",
   gltf: "glTF",
@@ -109,13 +119,28 @@ export function createApp(stage: Stage): AppHandle {
   const styleWireframe = el<HTMLInputElement>("styleWireframe");
   const styleXray = el<HTMLInputElement>("styleXray");
   const renderEntities = createEntities(stage);
+  function syncCameraControls(): void {
+    controllerSelect.value = stage.controllerKind;
+    syncProjectionControls();
+  }
+  const syncCameraBookmarks = createCameraBookmarks(stage, syncCameraControls);
   fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
 
   let unit: MeasurementUnit = "mm";
-  const renderInspection = createInspection(stage, canvas, () => unit, () => {
+  const pressure = createPressureLegend(() => {
+    const model = stage.active;
+    const data = stage.activeData;
+    return model?.root.visible && model.appearance.preset === "original" && data ? { id: model.id, data } : null;
+  });
+  const inspection = createInspection({ stage, canvas, pressure, readUnit: () => unit, onSelect: () => {
     renderModelList();
     renderStats();
-  });
+  } });
+  const renderGraphicsStats = bindGraphicsSettings(stage, sidebar);
+  stage.onRender = () => {
+    inspection.render();
+    renderGraphicsStats();
+  };
 
   createContextMenu(stage, canvas, {
     fitAll: () => stage.fitToScene(),
@@ -133,8 +158,7 @@ export function createApp(stage: Stage): AppHandle {
       renderModelList();
     },
     showAll: () => {
-      for (const handle of stage.modelList) stage.setVisible(handle.id, true);
-      stage.showAllParts();
+      stage.showAllModels();
       renderModelList();
     },
     resetView: () => {
@@ -200,6 +224,7 @@ export function createApp(stage: Stage): AppHandle {
   // ------------------------------------------------------------------ model list & stats
 
   function renderModelList(): void {
+    syncCameraBookmarks();
     modelList.replaceChildren();
     renderEntities();
     dropHint.hidden = stage.modelList.length > 0;
@@ -208,7 +233,7 @@ export function createApp(stage: Stage): AppHandle {
     el<HTMLElement>("modelCaption").hidden = active === null;
     el<HTMLElement>("navigation").hidden = active === null;
     explodeBtn.disabled = active === null;
-    const canExplode = active !== null && active.parts.length > 1;
+    const canExplode = active !== null && !active.loading && active.parts.length > 1;
     explodeRange.disabled = !canExplode;
     el<HTMLElement>("explodeHint").hidden = active === null || canExplode;
     el<HTMLButtonElement>("assembleBtn").disabled = !canExplode;
@@ -223,7 +248,7 @@ export function createApp(stage: Stage): AppHandle {
     displayBtn.disabled = active === null;
     el<HTMLElement>("pickModeControl").hidden = active === null;
     renderMaterialControls();
-    renderInspection();
+    inspection.syncModel();
     fitAllBtn.disabled = !stage.modelList.some(({ root }) => root.visible);
     el<HTMLButtonElement>("fitBtn").disabled = active === null;
     if (stage.modelList.length === 0) {
@@ -292,6 +317,7 @@ export function createApp(stage: Stage): AppHandle {
       remove.textContent = "×";
       remove.title = "移除";
       remove.addEventListener("click", () => {
+        if (handle.loading) { cancelController?.abort(); return; }
         stage.removeModel(handle.id);
         renderModelList();
         renderStats();
@@ -304,7 +330,7 @@ export function createApp(stage: Stage): AppHandle {
 
   function renderStats(): void {
     statsBox.replaceChildren();
-    renderInspection();
+    inspection.syncModel();
     const handle = stage.active;
     if (handle === null) {
       sourceUnitSelect.disabled = true;
@@ -371,19 +397,13 @@ export function createApp(stage: Stage): AppHandle {
           break;
         }
         showProgress(`读取 ${file.name}`, null);
-        const parsed: ParsedModel = await parseOne(file, files, {
-          renderer: stage.renderer,
-          quality: cadQuality,
-          signal,
-          report: ({ label, ratio }) => showProgress(`${file.name} · ${label}`, ratio)
+        const parsed = await importFile({
+          file, files, signal, stage, quality: cadQuality,
+          report: ({ label, ratio }) => showProgress(`${file.name} · ${label}`, ratio),
+          refresh: () => { renderModelList(); renderStats(); },
+          streaming: value => progressWrap.classList.toggle("streaming", value),
+          syncCamera: syncCameraControls
         });
-        if (signal.aborted) {
-          disposeObject(parsed.root);
-          break;
-        }
-        const handle = stage.addModel(parsed, file.name);
-        stage.setBytes(handle.id, file.size);
-        stage.fitToActive();
         opened += 1;
         notes.push(...parsed.warnings);
       }
@@ -468,6 +488,7 @@ export function createApp(stage: Stage): AppHandle {
   }
 
   function renderMaterialControls(): void {
+    pressure.sync();
     const active = stage.active;
     materialBtn.disabled = active === null || active.appearance.surfaces.length === 0;
     if (materialBtn.disabled) materialPanel.hidePopover();
@@ -540,7 +561,7 @@ export function createApp(stage: Stage): AppHandle {
     edgeWidthRange.value = String(width);
     edgeWidthValue.textContent = `${width.toFixed(1)}px`;
     stage.setEdgeWidth(width);
-    if (persist) storePreference(EDGE_WIDTH_STORAGE_KEY, String(width));
+    if (persist) storePreference("edgeWidth", String(width));
   }
 
   edgeWidthRange.addEventListener("input", () => {
@@ -562,7 +583,7 @@ export function createApp(stage: Stage): AppHandle {
   function applyController(kind: ControllerKind, announce: boolean): void {
     stage.setController(kind);
     controllerSelect.value = kind;
-    storePreference(CONTROLLER_STORAGE_KEY, kind);
+    storePreference("controller", kind);
     if (announce) {
       toast(`相机控制器：${CONTROLLER_LABEL[kind]}`, "info", 2500);
     }
@@ -576,9 +597,13 @@ export function createApp(stage: Stage): AppHandle {
 
   function applyProjection(projection: Projection): void {
     stage.setProjection(projection);
-    projectionPerspective.checked = projection === "perspective";
-    projectionOrthographic.checked = projection === "orthographic";
-    storePreference(PROJECTION_STORAGE_KEY, projection);
+    syncProjectionControls();
+    storePreference("projection", projection);
+  }
+
+  function syncProjectionControls(): void {
+    projectionPerspective.checked = stage.projectionKind === "perspective";
+    projectionOrthographic.checked = stage.projectionKind === "orthographic";
   }
 
   projectionPerspective.addEventListener("change", () => applyProjection("perspective"));
@@ -601,6 +626,7 @@ export function createApp(stage: Stage): AppHandle {
    * reloading. The anchor keeps its href, so ⌘/middle click still opens a clean copy.
    */
   function goHome(): void {
+    cancelController?.abort();
     for (const handle of [...stage.modelList]) {
       stage.removeModel(handle.id);
     }
@@ -623,6 +649,10 @@ export function createApp(stage: Stage): AppHandle {
     const files = fileInput.files === null ? [] : [...fileInput.files];
     fileInput.value = "";
     void openFiles(files);
+  });
+
+  el<HTMLButtonElement>("pressureDemoBtn").addEventListener("click", () => {
+    void openFiles([new File([pressureDemo], "压力板示例.vtp")]);
   });
 
   el<HTMLButtonElement>("demoBtn").addEventListener("click", () => {
@@ -681,6 +711,8 @@ export function createApp(stage: Stage): AppHandle {
       renderModelList();
       explodePanel.hidePopover();
       sidebar.showModal();
+      sidebar.scrollTop = 0;
+      renderGraphicsStats();
     } else sidebar.close();
     sidebarToggle.setAttribute("aria-expanded", String(open));
   }
@@ -860,37 +892,53 @@ function stripExtension(name: string): string {
   return dot <= 0 ? name : name.slice(0, dot);
 }
 
-const CONTROLLER_STORAGE_KEY = "mz-3d-viewer.controller";
-const PROJECTION_STORAGE_KEY = "mz-3d-viewer.projection";
-const EDGE_WIDTH_STORAGE_KEY = "mz-3d-viewer.edge-width";
+/** @entry Bind the local graphics preference and show diagnostics for the latest visible frame. */
+function bindGraphicsSettings(stage: Stage, sidebar: HTMLDialogElement): () => void {
+  const details = el<HTMLDetailsElement>("graphicsDetails");
+  const select = el<HTMLSelectElement>("graphicsMode");
+  const hint = el<HTMLElement>("graphicsHint");
+  const stats = el<HTMLDListElement>("graphicsStats");
+  const resolution = el<HTMLElement>("graphicsResolution");
+  const calls = el<HTMLElement>("graphicsDrawCalls");
+  const triangles = el<HTMLElement>("graphicsTriangles");
+  const format = new Intl.NumberFormat("zh-CN");
+  const remembered = readPreference("graphics");
+  if (isGraphicsMode(remembered)) stage.setGraphicsMode(remembered);
+  select.value = stage.graphicsMode;
+  hint.textContent = GRAPHICS_HINT[stage.graphicsMode];
+  select.addEventListener("change", () => {
+    const mode = select.value;
+    if (!isGraphicsMode(mode)) return;
+    stage.setGraphicsMode(mode);
+    storePreference("graphics", mode);
+    hint.textContent = GRAPHICS_HINT[mode];
+  });
+
+  function renderStats(): void {
+    if (!sidebar.open || !details.open) return;
+    const frame = stage.graphicsFrame;
+    stats.hidden = stage.active === null || frame === null;
+    if (stats.hidden || frame === null) return;
+    resolution.textContent = `${frame.width} × ${frame.height} px`;
+    calls.textContent = format.format(frame.drawCalls);
+    triangles.textContent = format.format(frame.triangles);
+  }
+
+  details.addEventListener("toggle", renderStats);
+  return renderStats;
+}
 
 function readStoredEdgeWidth(): number {
-  const width = Number(readPreference(EDGE_WIDTH_STORAGE_KEY));
+  const width = Number(readPreference("edgeWidth"));
   return Number.isFinite(width) && width >= 1 && width <= 4 ? width : DEFAULT_EDGE_WIDTH;
 }
 
 function readStoredController(): ControllerKind | null {
-  const value = readPreference(CONTROLLER_STORAGE_KEY);
+  const value = readPreference("controller");
   return value !== null && isControllerKind(value) ? value : null;
 }
 
 function readStoredProjection(): Projection | null {
-  const value = readPreference(PROJECTION_STORAGE_KEY);
+  const value = readPreference("projection");
   return value === "perspective" || value === "orthographic" ? value : null;
-}
-
-function readPreference(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storePreference(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Private mode or a partitioned storage block: navigation still works, it just forgets.
-  }
 }

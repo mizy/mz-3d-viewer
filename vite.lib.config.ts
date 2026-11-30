@@ -23,11 +23,12 @@ export default defineConfig({
     minify: false,
     sourcemap: true,
     lib: {
-      entry: "src/lib/index.ts",
+      entry: { index: "src/lib/index.ts", data: "src/lib/data.ts" },
       formats: ["es"],
-      fileName: () => "index.js"
+      fileName: (_format, name) => `${name}.js`
     },
     rollupOptions: {
+      output: { chunkFileNames: "[name]-[hash].js" },
       external: ["three", /^three\//]
     }
   }

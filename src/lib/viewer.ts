@@ -1,11 +1,12 @@
 import * as THREE from "three/webgpu";
-import { createRenderer } from "../renderer/createRenderer";
+import { createRenderer } from "../renderer/frames/createRenderer";
 import { Stage } from "../viewer/stage";
-import { disposeObject } from "../viewer/dispose";
-import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/openFiles";
-import type { ParsedModel } from "../loaders/types";
-import type { CadQuality } from "../loaders/step";
+import { disposeObject } from "../renderer/frames/dispose";
+import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/files/formats";
+import type { ParsedModel } from "../loaders/mesh/types";
+import type { CadQuality } from "../loaders/cad/step";
 import { parseModel, type ParseOptions } from "./parse";
+import type { GraphicsMode } from "../renderer/frames/navigationQuality";
 
 export type ViewerOptions = Readonly<{
   /** OpenCascade tessellation quality for CAD imports. Defaults to "standard". */
@@ -14,6 +15,8 @@ export type ViewerOptions = Readonly<{
   background?: number;
   /** Start with the edge overlay on (default true). */
   edges?: boolean;
+  /** Viewport quality during motion. Defaults to adaptive navigation. */
+  graphicsMode?: GraphicsMode;
 }>;
 
 export type ModelViewer = Readonly<{
@@ -36,6 +39,7 @@ export type ModelViewer = Readonly<{
 export async function createModelViewer(canvas: HTMLCanvasElement, options: ViewerOptions = {}): Promise<ModelViewer> {
   const renderer = await createRenderer(canvas);
   const stage = new Stage(renderer, canvas, null);
+  if (options.graphicsMode !== undefined) stage.setGraphicsMode(options.graphicsMode);
   if (options.background !== undefined) {
     stage.scene.background = new THREE.Color(options.background);
   }

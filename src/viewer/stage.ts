@@ -1,29 +1,39 @@
+import { millimetersPerUnit, type MeasurementUnit } from "../data/catalog/units";
+import type { SurfaceAnchor } from "../interaction/inspection/measurement";
+import { SceneSelection, type PickMode } from "../interaction/picking/selection";
+import { bindNavigationInput } from "../interaction/navigation/navigationInput";
+import { importedSurfaceData } from "../renderer/geometry/importedSurfaces";
+import { ModelStore } from "../data/catalog/modelStore";
+import type { Point3 } from "../data/arrays/surface";
+import { surfaceCounts, type SurfaceDataset } from "../data/catalog/dataset";
 import * as THREE from "three/webgpu";
-import { ControllerHost, type ControllerKind } from "./controller";
-import { createStudioEnvironment } from "./environment";
-import { collectParts, explodeParts, type ExplodePart } from "./explode";
-import { createEdges, edgeAt, sameEdge, type EdgeHit } from "./edges/buildEdges";
-import { EdgeHighlight } from "./edges/edgeHighlight";
-import type { CadFaceSpan } from "../loaders/cadFaces";
-import { disposeObject } from "./dispose";
-import type { ParsedModel } from "../loaders/types";
-import { createAppearance, applyAppearance, disposeAppearance, setMaterialPreset, type MaterialPreset, type ModelAppearance, type DisplayStyle, type SurfaceHighlight } from "./appearance";
-import { resolveSurfaceHit, type SurfaceHit } from "./picking/surfaceHit";
-import { PivotGizmo } from "./pivotGizmo";
-import { PickPass } from "./picking/pickPass";
-import { PickScene } from "./picking/pickScene";
-import { createFrameScheduler } from "./rendering/frameScheduler";
-import { createInspectionLighting } from "./rendering/inspectionLighting";
-export type { DisplayStyle } from "./appearance";
-export type { ControllerKind } from "./controller";
-export type StandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
-export type ViewDirection = readonly [x: number, y: number, z: number];
-export type MeasurementUnit = "mm" | "cm" | "m" | "in";
+import { CameraNavigation, type StandardView, type ViewDirection, type Projection, type CameraView } from "../interaction/navigation/cameraNavigation";
+import type { ControllerKind } from "../interaction/navigation/controller";
+import { createStudioEnvironment } from "../renderer/geometry/environment";
+import { collectParts, explodeParts, type ExplodePart } from "../renderer/geometry/explode";
+import { createEdges, sameEdge, type EdgeHit } from "../renderer/geometry/buildEdges";
+import { EdgeHighlight } from "../renderer/geometry/edgeHighlight";
+import type { CadFaceSpan } from "../data/arrays/cadFaces";
+import { disposeObject } from "../renderer/frames/dispose";
+import type { ParsedModel } from "../loaders/mesh/types";
+import { createAppearance, applyAppearance, disposeAppearance, setMaterialPreset, type MaterialPreset, type ModelAppearance, type DisplayStyle, type SurfaceHighlight } from "../renderer/geometry/appearance";
+import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
+import { PivotGizmo } from "../interaction/navigation/pivotGizmo";
+import { SurfacePicker, type PickOptions } from "../renderer/geometry/surfacePicker";
+import { FrameLoop, type GraphicsFrame } from "../renderer/frames/frameLoop";
+import { createInspectionLighting } from "../renderer/geometry/inspectionLighting";
+import type { GraphicsMode } from "../renderer/frames/navigationQuality";
+import { takeCadBatches } from "../renderer/geometry/cadBatches";
+import { ViewportRenderer } from "../renderer/frames/viewportRenderer";
+export type { DisplayStyle } from "../renderer/geometry/appearance";
+export type { ControllerKind } from "../interaction/navigation/controller";
+export type { StandardView, ViewDirection, CameraView, Projection } from "../interaction/navigation/cameraNavigation";
+export { convertLength, type MeasurementUnit } from "../data/catalog/units";
 export type SectionAxis = "x" | "y" | "z";
 export type SectionCut = { axis: SectionAxis; ratio: number; reversed: boolean };
 /** `exact` resolves the 3D point too; hover only needs the part and the CAD face. */
-export type PickOptions = Readonly<{ snap?: boolean; exact?: boolean; inspect?: boolean }>;
-export type PickMode = "face" | "body";
+export type { PickOptions } from "../renderer/geometry/surfacePicker";
+export type { PickMode } from "../interaction/picking/selection";
 
 export type ModelStats = {
   vertices: number;
@@ -34,6 +44,8 @@ export type ModelStats = {
 };
 
 export type ModelHandle = {
+  data: SurfaceDataset;
+  loading: boolean;
   id: string;
   name: string;
   format: string;
@@ -59,40 +71,15 @@ export type ModelHandle = {
 export type EdgeProgress = (done: number, total: number) => void;
 type HoverTarget = SurfaceHighlight & Readonly<{ modelId: string; edge: EdgeHit | null }>;
 
-const VIEW_DIRECTIONS: Record<StandardView, ViewDirection> = {
-  front: [0, 0, 1],
-  back: [0, 0, -1],
-  left: [-1, 0, 0],
-  right: [1, 0, 0],
-  top: [0, 1, 0],
-  bottom: [0, -1, 0],
-  iso: [1, 0.8, 1]
-};
-
-const UNIT_SCALE: Record<MeasurementUnit, number> = { mm: 1, cm: 0.1, m: 0.001, in: 1 / 25.4 };
-
-/** Converts a millimetre length into the unit the user reads. */
-export function convertLength(valueInMm: number, unit: MeasurementUnit): number {
-  return valueInMm * UNIT_SCALE[unit];
-}
-
-/**
- * Owns the three.js scene graph, camera, lights and the render loop.
- * Every public method that mutates rendering state is called from the UI layer; this class
- * never touches the DOM except for the canvas it renders into.
- */
-export type Projection = "perspective" | "orthographic";
-/** The viewer's vertical field of view; also converts between a perspective distance and an ortho zoom. */
-const PERSPECTIVE_FOV = 45;
 export const DEFAULT_EDGE_WIDTH = 1;
 
 export class Stage {
   readonly renderer: THREE.WebGPURenderer;
   readonly scene = new THREE.Scene();
-  /** The camera currently rendering: perspective by default, orthographic when asked for. */
-  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-  /** Stable across controller and projection switches: NavCube and the acceptance scripts hold on. */
-  readonly controls: ControllerHost;
+  private readonly navigation: CameraNavigation;
+  get camera() { return this.navigation.camera; }
+  set camera(camera) { this.navigation.camera = camera; }
+  get controls() { return this.navigation.controls; }
 
   private readonly canvas: HTMLCanvasElement;
   private readonly grid: THREE.GridHelper;
@@ -100,19 +87,22 @@ export class Stage {
   private readonly environment = createStudioEnvironment();
   private readonly lighting = createInspectionLighting();
   private environmentOn = true;
-  /**
-   * The orthographic camera keeps a unit frustum and expresses size through `zoom`, so framing it is
-   * one number and the controls' own dolly (which adjusts `zoom` for ortho) needs no special case.
-   */
-  private readonly perspectiveCamera: THREE.PerspectiveCamera;
-  private readonly orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
-  private projection: Projection = "perspective";
   /** ClippingGroup is the WebGPU-build way to clip: the planes live in the scene graph. */
   private readonly clippingGroup = new THREE.ClippingGroup();
+  private readonly modelEdges = new THREE.Group();
+  private readonly viewport: ViewportRenderer;
+  private readonly isolatedImports = new WeakSet<ModelHandle>();
   private readonly models: ModelHandle[] = [];
-  private activeId: string | null = null;
-  private hoveredSurface: HoverTarget | null = null;
-  private interactionMode: PickMode = "face";
+  private readonly store = new ModelStore();
+  private readonly selection = new SceneSelection<EdgeHit>(sameEdge, (id) => {
+    const model = this.find(id);
+    if (model) this.updateAppearance(model);
+  });
+  private get hoveredSurface(): HoverTarget | null {
+    const hover = this.selection.hovered;
+    const mesh = hover && this.find(hover.modelId)?.parts[hover.partIndex]?.mesh;
+    return hover && mesh ? { ...hover, mesh } : null;
+  }
   private readonly hoveredEdge = new EdgeHighlight(this.clippingGroup, 0xffb84d, 4);
   private readonly selectedEdges = new Map<string, EdgeHighlight>();
   private displayStyle: DisplayStyle = "edges";
@@ -120,35 +110,27 @@ export class Stage {
   /** Crosshair on the point the next drag orbits around. */
   private readonly pivotGizmo: PivotGizmo;
   /** Proxy scene and cached id buffer behind every hover and click. */
-  private readonly pickScene = new PickScene();
-  private readonly pickPass: PickPass;
-  /** Bumped whenever the pick buffer would be stale: geometry, visibility, section, explode. */
-  private pickVersion = 0;
+  private readonly picker: SurfacePicker;
   /** The UI projects measurements and scale after camera and model matrices settle. */
   onRender: (() => void) | null = null;
-  private readonly captures: ((dataUrl: string) => void)[] = [];
-  private needsRender = true;
-  private readonly frames = createFrameScheduler(() => this.renderFrame());
+  private readonly frameLoop: FrameLoop;
   private readonly gestures = new AbortController();
-  private nextModelIndex = 1;
-  private viewTransition: {
-    started: number;
-    fromRotation: THREE.Quaternion;
-    rotation: THREE.Quaternion;
-    fromTarget: THREE.Vector3;
-    target: THREE.Vector3;
-    fromDistance: number;
-    distance: number;
-    /** Orthographic size is a zoom, not a distance, so it interpolates separately. */
-    fromZoom: number;
-    zoom: number;
-    up: THREE.Vector3;
-  } | null = null;
-
   constructor(renderer: THREE.WebGPURenderer, canvas: HTMLCanvasElement, pivotMarker: HTMLElement | null) {
     this.renderer = renderer;
     this.canvas = canvas;
-    this.pickPass = new PickPass(renderer, this.pickScene);
+    this.viewport = new ViewportRenderer(renderer, this.clippingGroup);
+    this.frameLoop = new FrameLoop(renderer, {
+      camera: () => this.camera, target: () => this.controls.viewTarget,
+      hasVisibleGeometry: () => this.models.some(model => model.root.visible),
+      update: now => this.updateAnimation(now),
+      draw: (reduced, ratio) => this.drawFrame(reduced, ratio),
+      afterDraw: () => { this.pivotGizmo.sync(this.camera); this.onRender?.(); }
+    });
+    this.picker = new SurfacePicker(renderer, canvas, {
+      camera: () => this.camera, pixelRatio: () => this.frameLoop.fullPixelRatio,
+      planes: () => this.clippingGroup.clippingPlanes, pickMode: () => this.pickMode,
+      showEdges: () => this.displayStyle === "edges"
+    });
     this.pivotGizmo = new PivotGizmo(pivotMarker, canvas);
 
     this.scene.background = new THREE.Color(0x090d12);
@@ -159,37 +141,20 @@ export class Stage {
     this.grid = new THREE.GridHelper(400, 40, 0x28413c, 0x19272a);
     this.scene.add(this.grid);
     this.scene.add(this.clippingGroup);
+    this.clippingGroup.add(this.modelEdges);
 
-    this.perspectiveCamera = new THREE.PerspectiveCamera(PERSPECTIVE_FOV, 1, 0.1, 5000);
-    this.perspectiveCamera.position.set(70, 55, 70);
-    this.perspectiveCamera.lookAt(0, 0, 0);
-    this.camera = this.perspectiveCamera;
-
-    this.controls = new ControllerHost(this.camera, canvas, this.scene, "orbit");
+    this.navigation = new CameraNavigation(canvas, this.scene, {
+      bounds: () => this.active?.box ?? null,
+      invalidate: () => this.invalidate(),
+      onFrameBounds: (x, y, z) => this.grid.position.set(x, y, z),
+      onPivotCleared: () => this.pivotGizmo.hide()
+    });
     this.controls.onPivotRotate = (point) => this.pivotGizmo.showAt(point);
-    this.controls.addEventListener("change", () => this.invalidate());
-    // Any direct canvas gesture takes over from a scripted transition, whatever controller is
-    // active (OrbitControls' own "start" event has no equivalent on the other two).
-    const gestureOptions = { passive: true, signal: this.gestures.signal };
-    const interrupt = (): void => {
-      this.viewTransition = null;
-      this.frames.request();
-    };
-    canvas.addEventListener("pointerdown", interrupt, gestureOptions);
-    canvas.addEventListener("wheel", interrupt, gestureOptions);
-    // Trackball queues drag deltas until update() runs and emits its first change event.
-    canvas.addEventListener("pointermove", (event) => {
-      if (event.buttons !== 0 || event.pointerType === "touch") this.frames.request();
-    }, gestureOptions);
-    /**
-     * UVF-style cursor pivot: the surface under a left press becomes the next orbit centre.
-     * `setPivot` moves the eye with the focal point, so a pick that lands mid-drag never shifts
-     * the image — it only changes what the rest of the drag rotates around.
-     */
-    canvas.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || event.pointerType === "touch" || this.models.length === 0) return;
-      void this.pivotFromPointer(event.clientX, event.clientY);
-    }, gestureOptions);
+    bindNavigationInput(canvas, {
+      interrupt: () => { this.navigation.interrupt(); this.frameLoop.request(); },
+      requestFrame: () => this.frameLoop.request(),
+      pivot: (x, y) => { if (this.models.length) void this.pivotFromPointer(x, y); }
+    }, this.gestures.signal);
     this.invalidate();
   }
 
@@ -199,13 +164,20 @@ export class Stage {
     return this.models;
   }
 
+  get activeData(): SurfaceDataset | undefined { return this.store.active; }
+
   get active(): ModelHandle | null {
-    return this.models.find((model) => model.id === this.activeId) ?? null;
+    return this.models.find((model) => model.id === this.store.activeId) ?? null;
   }
 
-  addModel(parsed: ParsedModel, fileName: string): ModelHandle {
+  addModel(parsed: ParsedModel, fileName: string, loading = false): ModelHandle {
+    const data = parsed.data ?? importedSurfaceData(parsed);
+    const id = this.store.add(data);
+    const selected = this.selection.register(id);
     const handle: ModelHandle = {
-      id: `model-${this.nextModelIndex++}`,
+      data,
+      loading,
+      id,
       name: fileName,
       format: parsed.format,
       sourceUnit: parsed.sourceUnit,
@@ -218,21 +190,52 @@ export class Stage {
       edgeBuild: null,
       parts: [],
       appearance: createAppearance(parsed.root, this.lighting.surfaceColor),
-      selectedPart: null,
-      selectedFace: null,
-      selectedEdge: null,
+      get selectedPart() { return selected.current?.partIndex ?? null; },
+      get selectedFace() { return selected.current?.face ?? null; },
+      get selectedEdge() { return selected.current?.edge ?? null; },
       explode: 0,
       explodeTarget: null,
       explodeTransition: null
     };
+    if (parsed.format === "vtp") setMaterialPreset(handle.appearance, "original", this.lighting.surfaceColor);
     this.clippingGroup.add(handle.root);
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
+    this.attachCadBatches(handle);
     this.models.push(handle);
     this.setActive(handle.id);
     this.updateAppearance(handle);
     this.updatePickModels();
     return handle;
+  }
+
+  /** Register appended parts on the same model, preserving every previous pick and anchor. */
+  appendCadParts(handle: ModelHandle, meshes: readonly THREE.Mesh[]): void {
+    for (const mesh of meshes) {
+      if (this.isolatedImports.has(handle)) mesh.visible = false;
+      const surface = { mesh, material: mesh.material };
+      handle.appearance.surfaces.push(surface);
+      handle.appearance.byMesh.set(mesh, surface);
+    }
+    handle.appearance.applied = null;
+    this.recomputeBounds(handle);
+    handle.parts = collectParts(handle.root, handle.box);
+    this.attachCadBatches(handle, meshes);
+    this.updateAppearance(handle);
+    this.updatePickModels();
+    this.applySection();
+  }
+
+  finishCadImport(handle: ModelHandle): void {
+    handle.loading = false;
+    this.isolatedImports.delete(handle);
+    this.invalidate();
+  }
+
+  private attachCadBatches(handle: ModelHandle, added?: readonly THREE.Mesh[]): void {
+    const buffers = takeCadBatches(handle.root);
+    if (!buffers.length) return;
+    this.viewport.attach(handle, added ?? handle.parts.map(({ mesh }) => mesh), buffers);
   }
 
   setBytes(handleId: string, bytes: number): void {
@@ -248,13 +251,14 @@ export class Stage {
   setSourceUnit(handleId: string, unit: MeasurementUnit): void {
     const handle = this.find(handleId);
     if (handle === null || (handle.sourceUnit.mmPerUnit !== null && !handle.sourceUnit.manualUnit)) return;
-    const mmPerUnit = 1 / UNIT_SCALE[unit];
+    const mmPerUnit = millimetersPerUnit(unit);
     const previous = handle.sourceUnit.mmPerUnit ?? 1;
     const explode = handle.explodeTarget ?? 0;
     explodeParts(handle.parts, 0);
     handle.root.scale.multiplyScalar(mmPerUnit / previous);
     handle.root.updateMatrixWorld(true);
     handle.sourceUnit = { label: `${unit}（手动指定）`, mmPerUnit, manualUnit: unit };
+    handle.data.sourceUnit = handle.sourceUnit;
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
     handle.explodeTransition = null;
@@ -264,7 +268,7 @@ export class Stage {
   }
 
   removeModel(handleId: string): void {
-    this.viewTransition = null;
+    this.navigation.interrupt();
     const index = this.models.findIndex((model) => model.id === handleId);
     if (index < 0) {
       return;
@@ -274,27 +278,25 @@ export class Stage {
     this.selectedEdges.get(handleId)?.dispose();
     this.selectedEdges.delete(handleId);
     handle.edgeBuild?.abort.abort();
+    this.viewport.remove(handle);
     this.clippingGroup.remove(handle.root);
     disposeAppearance(handle.appearance);
     disposeObject(handle.root);
     if (handle.edges !== null) {
-      this.clippingGroup.remove(handle.edges);
+      this.modelEdges.remove(handle.edges);
       disposeObject(handle.edges);
     }
     this.models.splice(index, 1);
     this.updatePickModels();
 
-    if (this.activeId === handleId) {
-      const next = this.models[Math.max(0, index - 1)];
-      this.activeId = next === undefined ? null : next.id;
-    }
+    this.selection.remove(handleId);
+    this.store.remove(handleId);
     this.applySection();
   }
 
   setActive(handleId: string): void {
-    if (this.models.some((model) => model.id === handleId)) {
-      this.viewTransition = null;
-      this.activeId = handleId;
+    if (this.store.activate(handleId)) {
+      this.navigation.interrupt();
       this.applySection();
     }
   }
@@ -320,13 +322,12 @@ export class Stage {
   }
 
   private updatePickModels(): void {
-    this.pickScene.setModels(this.models);
-    this.pickVersion += 1;
+    this.picker.setModels(this.models);
   }
 
   /** A change the cached id buffer cannot survive: visibility, section planes, part transforms. */
   private invalidatePick(): void {
-    this.pickVersion += 1;
+    this.picker.invalidate();
   }
 
   private find(handleId: string): ModelHandle | null {
@@ -343,31 +344,33 @@ export class Stage {
     handle.box = box;
     let vertices = 0;
     let triangles = 0;
-    handle.root.traverse((child) => {
-      const mesh = child as THREE.Mesh;
-      if (mesh.isMesh !== true) {
-        return;
-      }
-      const position = mesh.geometry.getAttribute("position");
-      const index = mesh.geometry.getIndex();
-      vertices += position.count;
-      triangles += index === null ? Math.floor(position.count / 3) : Math.floor(index.count / 3);
-    });
+    if (["step", "iges", "brep", "vtp"].includes(handle.format)) {
+      ({ vertices, triangles } = surfaceCounts(handle.data));
+    } else {
+      handle.root.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh !== true) {
+          return;
+        }
+        const position = mesh.geometry.getAttribute("position");
+        const index = mesh.geometry.getIndex();
+        vertices += position.count;
+        triangles += index === null ? Math.floor(position.count / 3) : Math.floor(index.count / 3);
+      });
+    }
     handle.stats.vertices = vertices;
     handle.stats.triangles = triangles;
     handle.stats.size = box.getSize(new THREE.Vector3());
   }
 
   get pickMode(): PickMode {
-    return this.interactionMode;
+    return this.selection.mode;
   }
 
   setPickMode(mode: PickMode): void {
-    if (this.interactionMode === mode) return;
-    this.interactionMode = mode;
+    if (this.selection.mode === mode) return;
+    this.selection.setMode(mode);
     this.invalidatePick();
-    this.setHoveredSurface(null);
-    for (const model of this.models) this.setSelection(model, null, null, null);
   }
 
   selectPart(index: number | null): void {
@@ -384,33 +387,16 @@ export class Stage {
     }
     const model = this.find(hit.modelId);
     if (model === null || !model.parts[hit.partIndex]) return;
-    if (this.activeId !== hit.modelId) this.setActive(hit.modelId);
-    const faceMode = this.pickMode === "face";
-    this.setSelection(model, hit.partIndex, faceMode ? hit.face : null, faceMode ? hit.edge : null);
+    if (this.store.activeId !== hit.modelId) this.setActive(hit.modelId);
+    this.selection.select(model.id, { partIndex: hit.partIndex, face: hit.face, edge: hit.edge });
   }
 
   private setSelection(model: ModelHandle, index: number | null, face: CadFaceSpan | null, edge: EdgeHit | null): void {
-    if (model.selectedPart === index && sameFace(model.selectedFace, face) && sameEdge(model.selectedEdge, edge)) return;
-    model.selectedPart = index;
-    model.selectedFace = face;
-    model.selectedEdge = edge;
-    this.updateAppearance(model);
+    this.selection.select(model.id, index === null ? null : { partIndex: index, face, edge });
   }
 
-  /** @entry Preview the current pick target without changing selection. */
   setHoveredSurface(hit: SurfaceHit | null): void {
-    const previous = this.hoveredSurface;
-    const nextModel = hit === null ? null : this.find(hit.modelId);
-    const faceMode = this.pickMode === "face";
-    const next: HoverTarget | null = hit !== null && nextModel !== null
-      ? { modelId: hit.modelId, mesh: hit.mesh, face: faceMode ? hit.face : null, edge: faceMode ? hit.edge : null }
-      : null;
-    if (previous?.mesh === next?.mesh && sameFace(previous?.face ?? null, next?.face ?? null) &&
-        sameEdge(previous?.edge ?? null, next?.edge ?? null)) return;
-    this.hoveredSurface = next;
-    const previousModel = previous === null ? null : this.find(previous.modelId);
-    if (previousModel !== null && previousModel !== nextModel) this.updateAppearance(previousModel);
-    if (nextModel !== null) this.updateAppearance(nextModel);
+    this.selection.hover(hit && { modelId: hit.modelId, partIndex: hit.partIndex, edge: hit.edge, face: hit.face });
   }
 
   private syncHoveredEdge(): void {
@@ -452,50 +438,30 @@ export class Stage {
 
   /** @entry Resolve part, CAD face and optional surface point from the WebGPU pick buffer. */
   async pick(clientX: number, clientY: number, options: PickOptions = {}): Promise<SurfaceHit | null> {
-    const viewport = this.canvas.getBoundingClientRect();
-    if (viewport.width < 1 || viewport.height < 1) return null;
-    const ndcX = (clientX - viewport.left) / viewport.width * 2 - 1;
-    const ndcY = 1 - (clientY - viewport.top) / viewport.height * 2;
-    if (Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return null;
-
-    const camera = this.camera;
-    const version = this.pickVersion;
-    const faceMode = options.inspect === true && this.pickMode === "face";
-    const sample = await this.pickPass.pick({
-      camera, ndcX, ndcY, version, snap: options.snap, triangle: faceMode && options.exact !== true,
-      edges: faceMode && this.displayStyle === "edges",
-      prepare: (edges) => this.pickScene.sync(this.clippingGroup.clippingPlanes, edges)
-    });
-    if (sample === null || version !== this.pickVersion || camera !== this.camera) return null;
-    const entity = this.pickScene.entity(sample.id);
-    if (entity === undefined) return null;
-    const line = sample.edgeIndex === null ? undefined : this.pickScene.edgeLine(sample.id);
-    const edge = line === undefined || sample.edgeIndex === null ? null : edgeAt(line, sample.edgeIndex);
-    return resolveSurfaceHit(entity, sample, {
-      camera, viewport, planes: this.clippingGroup.clippingPlanes, faceMode, edge,
-      exact: options.exact === true, snap: options.snap === true
-    });
+    if (this.models.length === 0) return null;
+    return this.picker.pick(clientX, clientY, options);
   }
 
   /** @entry Make the surface point under a left press the point the next drag orbits around. */
   private async pivotFromPointer(clientX: number, clientY: number): Promise<void> {
-    const hit = await this.pick(clientX, clientY, { exact: true, inspect: true });
+    const hit = await this.pick(clientX, clientY, { exact: true });
     // Empty space goes back to orbiting the framed centre, like any viewer without a pivot.
     if (hit === null || hit.localPoint === null) {
-      this.setPivot(null);
+      this.navigation.setPivot(null);
       return;
     }
-    this.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()));
+    this.navigation.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()));
   }
 
-  /** Move the cursor pivot, or clear it, and keep its marker in step. */
-  private setPivot(point: THREE.Vector3 | null): void {
-    if (point === null) {
-      this.controls.clearPivot();
-      this.pivotGizmo.hide();
-      return;
+  /** Project an interaction anchor through the current part pose and clipping planes. */
+  locateAnchor(anchor: SurfaceAnchor): { world: Point3; ndc: Point3 | null } | null {
+    const mesh = this.find(anchor.modelId)?.parts[anchor.partIndex]?.mesh;
+    if (!mesh) return null;
+    const world = mesh.localToWorld(new THREE.Vector3(...anchor.localPoint));
+    for (let node: THREE.Object3D | null = mesh; node; node = node.parent) {
+      if (!node.visible) return { world: world.toArray(), ndc: null };
     }
-    this.controls.setPivot(point);
+    return { world: world.toArray(), ndc: this.projectVisiblePoint(world)?.toArray() ?? null };
   }
 
   projectVisiblePoint(world: THREE.Vector3): THREE.Vector3 | null {
@@ -517,6 +483,7 @@ export class Stage {
   isolatePart(index: number): void {
     const handle = this.active;
     if (!handle?.parts[index]) return;
+    if (handle.loading) this.isolatedImports.add(handle);
     this.setHoveredSurface(null);
     this.setVisible(handle.id, true);
     handle.parts.forEach((part, partIndex) => { part.mesh.visible = partIndex === index; });
@@ -529,6 +496,16 @@ export class Stage {
   showAllParts(): void {
     const handle = this.active;
     if (!handle) return;
+    this.showModelParts(handle);
+  }
+
+  /** @entry Restore every model and part in the scene. */
+  showAllModels(): void {
+    for (const handle of this.models) this.showModelParts(handle);
+  }
+
+  private showModelParts(handle: ModelHandle): void {
+    this.isolatedImports.delete(handle);
     this.setVisible(handle.id, true);
     for (const part of handle.parts) part.mesh.visible = true;
     this.invalidate();
@@ -594,7 +571,7 @@ export class Stage {
       handle.edgeBuild?.abort.abort();
       if (handle.selectedEdge !== null) this.setSelection(handle, null, null, null);
       if (handle.edges !== null) {
-        this.clippingGroup.remove(handle.edges);
+        this.modelEdges.remove(handle.edges);
         disposeObject(handle.edges);
         handle.edges = null;
         handle.edgeAngleUsed = null;
@@ -630,6 +607,7 @@ export class Stage {
   }
 
   private async ensureEdges(handle: ModelHandle, onProgress?: EdgeProgress): Promise<void> {
+    if (handle.loading) return;
     if (handle.edges !== null && handle.edgeAngleUsed === this.currentEdgeAngle) {
       return;
     }
@@ -643,7 +621,7 @@ export class Stage {
       group.name = `${handle.name}-edges`;
       handle.edges = group;
       handle.edgeAngleUsed = angle;
-      this.clippingGroup.add(group);
+      this.modelEdges.add(group);
       this.syncEdgeVisibility(handle);
       this.invalidatePick();
       this.invalidate();
@@ -659,7 +637,7 @@ export class Stage {
   /** @entry Explode only the active model; physical dimensions remain assembled dimensions. */
   setExplode(ratio: number, animate = true): void {
     const handle = this.active;
-    if (handle === null || handle.parts.length < 2) return;
+    if (handle === null || handle.loading || handle.parts.length < 2) return;
     const from = handle.explode;
     const target = THREE.MathUtils.clamp(ratio, 0, 1);
     const animated = animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -705,15 +683,7 @@ export class Stage {
     this.invalidate();
   }
 
-  /** Swaps the camera navigation model, keeping the current pose and focal point. */
-  setController(kind: ControllerKind): void {
-    if (kind === this.controls.kind) {
-      return;
-    }
-    this.viewTransition = null;
-    this.controls.settle();
-    this.controls.setKind(kind);
-  }
+  setController(kind: ControllerKind): void { this.navigation.setController(kind); }
 
   setSections(cuts: readonly SectionCut[]): void {
     this.setHoveredSurface(null);
@@ -739,7 +709,7 @@ export class Stage {
 
   fitToActive(animate = false): void {
     const handle = this.active;
-    if (handle && !handle.box.isEmpty()) this.fitBounds(handle.box, animate);
+    if (handle && !handle.box.isEmpty()) this.navigation.fitBounds(handle.box, animate);
   }
 
   /** @entry Frame all visible geometry, without changing the active model. */
@@ -752,7 +722,7 @@ export class Stage {
         if ((object as THREE.Mesh).isMesh) bounds.union(box.setFromObject(object));
       });
     }
-    if (!bounds.isEmpty()) this.fitBounds(bounds, true);
+    if (!bounds.isEmpty()) this.navigation.fitBounds(bounds, true);
   }
 
   setLightBackground(light: boolean): void {
@@ -761,7 +731,7 @@ export class Stage {
   }
 
   get orthographicUnitsPerPixel(): number | null {
-    return this.projection === "orthographic" ? this.visibleHeight() / Math.max(this.canvas.clientHeight, 1) : null;
+    return this.navigation.orthographicUnitsPerPixel;
   }
 
   fitToPart(index: number): void {
@@ -769,300 +739,66 @@ export class Stage {
     if (!part) return;
     this.setVisible(this.active!.id, true);
     this.setPartVisible(index, true);
-    this.fitBounds(new THREE.Box3().setFromObject(part.mesh), true);
+    this.navigation.fitBounds(new THREE.Box3().setFromObject(part.mesh), true);
   }
 
-  private fitBounds(box: THREE.Box3, animate: boolean): void {
-    this.invalidate();
-    this.viewTransition = null;
-    this.setPivot(null);
-    const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const radius = Math.max(sphere.radius, 0.001);
-    const distance = this.fitDistance(radius);
-    const zoom = this.fitZoom(radius);
-    const direction = this.camera.position.clone().sub(this.controls.target);
-    if (direction.lengthSq() < 1e-9) {
-      direction.set(...VIEW_DIRECTIONS.iso);
-    }
-    direction.normalize();
-    const fromDistance = this.camera.position.distanceTo(this.controls.target);
-
-    if (animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      this.viewTransition = {
-        started: performance.now(), fromRotation: this.camera.quaternion.clone(), rotation: this.camera.quaternion.clone(),
-        fromTarget: this.controls.target.clone(), target: sphere.center,
-        fromDistance, distance, fromZoom: this.currentZoom(), zoom, up: this.camera.up.clone()
-      };
-    } else {
-      this.controls.target.copy(sphere.center);
-      this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
-      this.applyZoom(zoom);
-    }
-    this.camera.near = Math.max(radius / 1000, 0.01);
-    this.camera.far = Math.max(distance, fromDistance) + radius * 20;
-    this.camera.updateProjectionMatrix();
-    this.grid.position.set(sphere.center.x, box.min.y, sphere.center.z);
-    this.controls.update();
-    this.controls.syncCamera();
+  setStandardView(view: StandardView, animate = true): void { this.navigation.setStandardView(view, animate); }
+  setViewDirection(direction: ViewDirection, animate = true): void { this.navigation.setViewDirection(direction, animate); }
+  get projectionKind(): Projection { return this.navigation.projectionKind; }
+  captureCameraView(): CameraView { return this.navigation.captureCameraView(); }
+  restoreCameraView(view: CameraView): void {
+    this.navigation.restoreCameraView(view);
+    this.frameLoop.resetMotion();
   }
-
-  setStandardView(view: StandardView, animate = true): void {
-    this.setViewDirection(VIEW_DIRECTIONS[view], animate);
-  }
-
-  /** @entry Frame the active model from a face, edge or corner direction. */
-  setViewDirection([x, y, z]: ViewDirection, animate = true): void {
-    this.invalidate();
-    this.setPivot(null);
-    const handle = this.active;
-    const target = handle === null || handle.box.isEmpty()
-      ? new THREE.Vector3(0, 0, 0)
-      : handle.box.getBoundingSphere(new THREE.Sphere()).center;
-    const radius = handle === null || handle.box.isEmpty()
-      ? 60
-      : Math.max(handle.box.getBoundingSphere(new THREE.Sphere()).radius, 0.001);
-    const distance = this.fitDistance(radius);
-    const zoom = this.fitZoom(radius);
-
-    const up = x === 0 && z === 0
-      ? new THREE.Vector3(0, 0, -Math.sign(y))
-      : new THREE.Vector3(0, 1, 0);
-    const direction = new THREE.Vector3(x, y, z).normalize();
-    const rotation = new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().lookAt(direction, new THREE.Vector3(), up)
-    );
-    // Drain any pending inertia before handing the camera to the transition.
-    this.controls.settle();
-    this.viewTransition = null;
-    const fromDistance = this.camera.position.distanceTo(this.controls.target);
-    if (animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      this.viewTransition = {
-        started: performance.now(), fromRotation: this.camera.quaternion.clone(), rotation,
-        fromTarget: this.controls.target.clone(), target,
-        fromDistance, distance, fromZoom: this.currentZoom(), zoom, up
-      };
-    } else {
-      this.camera.up.copy(up);
-      this.controls.target.copy(target);
-      this.camera.position.copy(target).addScaledVector(direction, distance);
-      this.applyZoom(zoom);
-      this.controls.update();
-    }
-    this.camera.near = Math.max(radius / 1000, 0.01);
-    this.camera.far = Math.max(distance, fromDistance) + radius * 20;
-    this.camera.updateProjectionMatrix();
-    this.controls.syncCamera();
-  }
-
-  // ---------------------------------------------------------------- projection
-
-  get projectionKind(): Projection {
-    return this.projection;
-  }
-
-  /**
-   * Switches between a perspective and an orthographic camera, carrying the pose and the *apparent
-   * size* across so the model does not jump: a perspective camera's framing is a distance, an
-   * orthographic one's is a zoom over a unit frustum, and the two convert through the field of view.
-   */
-  setProjection(projection: Projection): void {
-    if (projection === this.projection) {
-      return;
-    }
-    this.viewTransition = null;
-    this.controls.settle();
-    const height = this.visibleHeight();
-    const next = projection === "orthographic" ? this.orthographicCamera : this.perspectiveCamera;
-    next.position.copy(this.camera.position);
-    next.quaternion.copy(this.camera.quaternion);
-    next.up.copy(this.camera.up);
-
-    if (isOrthographic(next)) {
-      const aspect = this.viewportAspect;
-      next.left = -aspect;
-      next.right = aspect;
-      next.top = 1;
-      next.bottom = -1;
-      next.zoom = 2 / height;
-    } else {
-      next.aspect = this.viewportAspect;
-      const direction = this.camera.position.clone().sub(this.controls.target);
-      if (direction.lengthSq() < 1e-9) {
-        direction.set(...VIEW_DIRECTIONS.iso);
-      }
-      const distance = height / (2 * Math.tan(THREE.MathUtils.degToRad(PERSPECTIVE_FOV) / 2));
-      next.position.copy(this.controls.target).addScaledVector(direction.normalize(), distance);
-    }
-
-    const radius = this.viewRadius();
-    next.near = Math.max(radius / 1000, 0.01);
-    next.far = next.position.distanceTo(this.controls.target) + radius * 20;
-    next.updateProjectionMatrix();
-
-    this.projection = projection;
-    this.invalidate();
-    this.camera = next;
-    this.controls.setCamera(next);
-    this.controls.update();
-  }
-
-  /** A sphere containing everything worth framing; the fallback matches the empty scene's grid. */
-  private viewRadius(): number {
-    const handle = this.active;
-    if (handle !== null && !handle.box.isEmpty()) {
-      return Math.max(handle.box.min.distanceTo(handle.box.max) / 2, 0.001);
-    }
-    return 60;
-  }
-
-  /** Canvas aspect; framing needs it for either projection, and the entity panel resizes around it. */
-  get viewportAspect(): number {
-    return Math.max(this.canvas.clientWidth, 1) / Math.max(this.canvas.clientHeight, 1);
-  }
-
-  /** Perspective framing is a distance from the focal point; the limiting half-angle accounts for the viewport. */
-  private fitDistance(radius: number): number {
-    const verticalFov = THREE.MathUtils.degToRad(PERSPECTIVE_FOV);
-    const fov = Math.min(verticalFov, 2 * Math.atan(Math.tan(verticalFov / 2) * this.viewportAspect));
-    return (radius / Math.sin(fov / 2)) * 1.08;
-  }
-
-  /** The orthographic equivalent: a unit frustum scaled by zoom, so fit is a single number. */
-  private fitZoom(radius: number): number {
-    return Math.min(1, this.viewportAspect) / (radius * 1.08);
-  }
-
-  /** World height the camera shows across the focal plane, whichever projection is active. */
-  private visibleHeight(): number {
-    if (isOrthographic(this.camera)) {
-      return 2 / this.camera.zoom;
-    }
-    return 2 * Math.tan(THREE.MathUtils.degToRad(PERSPECTIVE_FOV) / 2) * this.camera.position.distanceTo(this.controls.target);
-  }
-
-  private currentZoom(): number {
-    return isOrthographic(this.camera) ? this.camera.zoom : 1;
-  }
-
-  private applyZoom(zoom: number): void {
-    if (isOrthographic(this.camera)) {
-      this.camera.zoom = zoom;
-    }
-  }
-
-  /** Direct cube dragging interrupts a pending snap at its current pose. */
-  rotateView(horizontal: number, vertical: number): void {
-    this.viewTransition = null;
-    // The NavCube rotates about the framed centre, not about wherever the last press landed.
-    this.setPivot(null);
-    this.controls.rotateView(horizontal, vertical);
-  }
+  setProjection(projection: Projection): void { this.navigation.setProjection(projection); }
+  get viewportAspect(): number { return this.navigation.viewportAspect; }
+  rotateView(horizontal: number, vertical: number): void { this.navigation.rotateView(horizontal, vertical); }
 
   // ---------------------------------------------------------------- frame loop
 
-  private invalidate(): void {
-    this.needsRender = true;
-    this.frames.request();
-  }
+  get graphicsMode(): GraphicsMode { return this.frameLoop.graphicsMode; }
+  get isNavigationReduced(): boolean { return this.frameLoop.isNavigationReduced; }
+  get graphicsFrame(): GraphicsFrame | null { return this.frameLoop.graphicsFrame; }
+  setGraphicsMode(mode: GraphicsMode): void { this.frameLoop.setGraphicsMode(mode); }
+  private invalidate(): void { this.frameLoop.invalidate(); }
+  captureNextFrame(): Promise<string> { return this.frameLoop.captureNextFrame(); }
 
   resize(): void {
-    this.invalidate();
     const width = Math.max(this.canvas.clientWidth, 1);
     const height = Math.max(this.canvas.clientHeight, 1);
-    const pixelRatio = Math.min(window.devicePixelRatio, window.matchMedia("(pointer: coarse)").matches ? 1.5 : 2);
-    this.renderer.setPixelRatio(pixelRatio);
-    this.renderer.setSize(width, height, false);
-    if (isOrthographic(this.camera)) {
-      // The unit frustum is the vertical extent; width follows the viewport. Size stays in zoom.
-      this.camera.left = -(width / height);
-      this.camera.right = width / height;
-    } else {
-      this.camera.aspect = width / height;
-    }
-    this.camera.updateProjectionMatrix();
-    this.controls.handleResize();
+    this.frameLoop.resize(width, height);
+    this.navigation.resize(width, height);
   }
 
-  /** Captures the very next rendered frame. Reading the canvas after the frame is what makes this reliable on WebGPU. */
-  captureNextFrame(): Promise<string> {
-    return new Promise<string>((resolve) => {
-      this.captures.push(resolve);
-      this.frames.request();
-    });
+  private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
+    this.modelEdges.visible = !reduced;
+    this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());
+    return this.viewport.draw({ scene: this.scene, camera: this.camera,
+      models: this.models, style: this.displayStyle, pixelRatio: ratio, reduced });
   }
 
-  private renderFrame(): void {
+  private updateAnimation(now: number): void {
     for (const handle of this.models) {
       const explosion = handle.explodeTransition;
       if (!explosion) continue;
-      const t = Math.min((performance.now() - explosion.started) / 400, 1);
+      const t = Math.min((now - explosion.started) / 400, 1);
       this.applyExplode(handle, THREE.MathUtils.lerp(explosion.from, handle.explodeTarget!, t * t * (3 - 2 * t)));
       if (t === 1) handle.explodeTransition = null;
     }
-    const transition = this.viewTransition;
-    if (transition) {
-      this.needsRender = true;
-      const t = Math.min((performance.now() - transition.started) / 400, 1);
-      const eased = t * t * (3 - 2 * t);
-      this.controls.target.lerpVectors(transition.fromTarget, transition.target, eased);
-      this.camera.quaternion.slerpQuaternions(transition.fromRotation, transition.rotation, eased);
-      this.camera.position.set(0, 0, THREE.MathUtils.lerp(transition.fromDistance, transition.distance, eased))
-        .applyQuaternion(this.camera.quaternion).add(this.controls.target);
-      this.camera.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
-      if (isOrthographic(this.camera)) {
-        // Orthographic framing lives in the zoom, so the size interpolates separately from the pose.
-        this.camera.zoom = THREE.MathUtils.lerp(transition.fromZoom, transition.zoom, eased);
-        this.camera.updateProjectionMatrix();
-      }
-      if (t === 1) {
-        this.camera.up.copy(transition.up);
-        this.viewTransition = null;
-        this.controls.update();
-        this.controls.syncCamera();
-      } else {
-        // Keep controllers that cache the camera matrix in step with the animated pose, so the
-        // first drag after the transition does not rebuild it from the pre-transition pose.
-        this.controls.syncCamera();
-      }
-      // NavCube listens to this same event during both orbit gestures and animated snaps.
-      this.controls.notifyChange();
-    } else this.controls.update();
-    if (!this.needsRender && !this.captures.length) return;
-    this.needsRender = false;
-    this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.viewRadius());
-    this.renderer.render(this.scene, this.camera);
-    this.pivotGizmo.sync(this.camera);
-    this.onRender?.();
-    if (this.captures.length) {
-      const dataUrl = this.renderer.domElement.toDataURL("image/png");
-      for (const resolve of this.captures.splice(0)) resolve(dataUrl);
-    }
+    this.navigation.update(now);
   }
 
   dispose(): void {
     this.gestures.abort();
-    this.frames.dispose();
+    this.frameLoop.dispose();
     this.onRender = null;
     this.environment.dispose();
     for (const handle of [...this.models]) this.removeModel(handle.id);
     this.hoveredEdge.dispose();
-    this.pickPass.dispose();
-    this.pickScene.dispose();
+    this.picker.dispose();
     this.pivotGizmo.dispose();
     disposeObject(this.grid);
-    this.controls.dispose();
+    this.navigation.dispose();
     this.renderer.dispose();
   }
-}
-
-function sameFace(first: CadFaceSpan | null, second: CadFaceSpan | null): boolean {
-  return first?.start === second?.start && first?.count === second?.count;
-}
-
-/**
- * three marks cameras with runtime flags, but its typings declare them as plain booleans, so they
- * cannot narrow a union on their own.
- */
-function isOrthographic(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): camera is THREE.OrthographicCamera {
-  return (camera as { isOrthographicCamera?: boolean }).isOrthographicCamera === true;
 }

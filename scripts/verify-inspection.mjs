@@ -37,6 +37,58 @@ async function hoverWorldPoint(page, coordinates) {
   await page.mouse.move(x, y);
 }
 
+// Wheel over two different surfaces, at different depths, without clicking to set a pivot.
+async function verifyCursorZoom(page) {
+  for (const kind of ["orbit", "arcball", "trackball"]) {
+    for (const projection of ["perspective", "orthographic"]) {
+      await page.evaluate(async ([kind, projection]) => {
+        const { stage, capture } = window.__mzViewer;
+        stage.setController(kind);
+        stage.setProjection(projection);
+        stage.setStandardView("front", false);
+        await capture();
+      }, [kind, projection]);
+      let worstDrift = 0;
+      for (const [point, delta] of [[[-2, 0.4, 2], -120], [[2, -0.4, -2], 120]]) {
+        const before = await page.evaluate(async point => {
+          const { stage } = window.__mzViewer;
+          const rect = document.getElementById("view").getBoundingClientRect();
+          const ndc = stage.camera.position.clone().set(...point).project(stage.camera);
+          const x = Math.round(rect.left + (ndc.x + 1) * rect.width / 2);
+          const y = Math.round(rect.top + (1 - ndc.y) * rect.height / 2);
+          const hit = await stage.pick(x, y, { exact: true });
+          if (!hit?.localPoint) throw new Error("expected an off-centre surface under the wheel");
+          const world = hit.mesh.localToWorld(hit.localPoint.clone());
+          const scale = stage.camera.isOrthographicCamera ? stage.camera.zoom : 1 / stage.camera.position.distanceTo(stage.controls.viewTarget);
+          return { x, y, world: world.toArray(), ndc: world.project(stage.camera).toArray(), scale };
+        }, point);
+        await page.mouse.move(before.x, before.y);
+        await page.mouse.wheel(0, delta);
+        await page.waitForFunction(({ scale, delta }) => {
+          const { stage } = window.__mzViewer;
+          const now = stage.camera.isOrthographicCamera ? stage.camera.zoom : 1 / stage.camera.position.distanceTo(stage.controls.viewTarget);
+          return delta < 0 ? now > scale * 1.01 : now < scale * 0.99;
+        }, { scale: before.scale, delta });
+        const drift = await page.evaluate(async ({ world, ndc }) => {
+          const { stage } = window.__mzViewer;
+          const rect = document.getElementById("view").getBoundingClientRect();
+          let maximum = 0;
+          // Include successive damped Trackball steps, not just the wheel event's first frame.
+          for (let i = 0; i < 35; i++) {
+            await new Promise(requestAnimationFrame);
+            const p = stage.camera.position.clone().set(...world).project(stage.camera);
+            maximum = Math.max(maximum, Math.hypot((p.x - ndc[0]) * rect.width / 2, (p.y - ndc[1]) * rect.height / 2));
+          }
+          return maximum;
+        }, before);
+        assert(drift < 1, `${kind} ${projection}: cursor point drifted ${drift.toFixed(2)} CSS px`);
+        worstDrift = Math.max(worstDrift, drift);
+      }
+      console.log(`✓ ${kind} ${projection}: wheel in/out cursor drift ≤ ${worstDrift.toFixed(2)} CSS px`);
+    }
+  }
+}
+
 /** Wait for a predicate, but report the assertion's own message instead of a generic timeout. */
 async function expectSoon(page, predicate, message, argument = null) {
   try {
@@ -302,6 +354,7 @@ try {
   assert(marker.offsetPx < 2, `the marker sits on the pressed point (${marker.offsetPx}px)`);
   await page.waitForFunction(() => document.getElementById("pivotGizmo").hidden === true, null, { timeout: 5000 });
   console.log("✓ cursor pivot marker follows the press and fades out on its own");
+  await verifyCursorZoom(page);
 
   await page.click("#brandLink");
   await page.locator("#fileInput").setInputFiles(indexedInstances());

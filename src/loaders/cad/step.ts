@@ -1,0 +1,155 @@
+import { cacheStep, cachedStep, type CadBuffers } from "../../data/lifecycle/cadCache";
+import type { ModelFormat, SurfaceDataset } from "../../data/catalog/dataset";
+import type { ProgressReporter } from "../files/progress";
+import type { SurfacePart, CadBatchBuffers } from "../../data/arrays/surface";
+import { cadAssetUrl } from "./cadAssets";
+
+/** OpenCascade tessellation quality. Coarser settings are what keeps big assemblies usable. */
+export const CAD_QUALITY_PRESETS = {
+  fast: { label: "快速（大装配体）", linearDeflectionType: "absolute_value", linearDeflection: 1, angularDeflection: 1 },
+  standard: { label: "标准", linearDeflectionType: "absolute_value", linearDeflection: 0.2, angularDeflection: 0.5 },
+  fine: { label: "精细（小零件）", linearDeflectionType: "absolute_value", linearDeflection: 0.05, angularDeflection: 0.3 }
+} as const;
+
+export type CadQuality = keyof typeof CAD_QUALITY_PRESETS;
+
+/** Stages the worker can measure itself. Tessellation has no inside view, see below. */
+type CadStage = "read" | "download" | "transfer" | "tessellate" | "assemble";
+
+type WorkerOutMessage =
+  | { type: "progress"; stage: CadStage; ratio: number | null; label: string }
+  | { type: "log"; text: string }
+  | { type: "error"; error: string }
+  | { type: "fingerprint"; fingerprint: string }
+  | { type: "chunk" | "done"; meshes: SurfacePart[]; batches: CadBatchBuffers[] };
+
+type CadFormat = Extract<ModelFormat, "step" | "iges" | "brep">;
+/** Observers borrow completed CPU parts. Appends preserve part indices in this dataset. */
+export type CadPartsReady = (data: SurfaceDataset, added: readonly SurfacePart[], batches: readonly CadBatchBuffers[]) => void;
+export type CadRequest = Readonly<{
+  file: File;
+  format: CadFormat;
+  quality: CadQuality;
+  report: ProgressReporter;
+  signal: AbortSignal;
+  forViewer: boolean;
+  onParts?: CadPartsReady;
+}>;
+
+/** @entry Decode to typed arrays. Consumers borrow immutable buffers; cancelling terminates the worker. */
+export async function readCadSurface(request: CadRequest): Promise<{ data: SurfaceDataset; batches: CadBatchBuffers[] }> {
+  const parts: SurfacePart[] = [];
+  const data: SurfaceDataset = {
+    format: request.format, parts, warnings: [],
+    sourceUnit: request.format === "brep"
+      ? { label: "未知（BREP 无可靠单位）", mmPerUnit: null }
+      : { label: "毫米 mm（CAD 导入器输出）", mmPerUnit: 1 }
+  };
+  const buffers = await readCadMeshes(request, parts, (chunk, batches) => {
+    if (chunk.length) request.onParts?.(data, chunk, batches);
+  });
+  request.signal.throwIfAborted();
+  if (!buffers.meshes.length) throw new Error("OpenCascade 没有产出任何网格（文件可能不是实体/曲面模型）");
+  data.parts = buffers.meshes;
+  data.warnings = collectEngineWarnings(buffers.logs);
+  return { data, batches: buffers.batches };
+}
+
+function readCadMeshes({ file, format, quality, report, signal, forViewer, onParts }: CadRequest, streamed: SurfacePart[],
+  append: (meshes: SurfacePart[], batches: CadBatchBuffers[]) => void): Promise<CadBuffers> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(cadAssetUrl("step-worker.js"));
+    const logs: string[] = [];
+    let ticker: number | null = null;
+    let finished = false;
+    let cacheKey: string | null = null;
+    const packed: CadBatchBuffers[] = [];
+
+    function stopTicker(): void {
+      if (ticker !== null) window.clearInterval(ticker);
+      ticker = null;
+    }
+
+    function finish(run: () => void): void {
+      if (finished) return;
+      finished = true;
+      stopTicker();
+      signal.removeEventListener("abort", cancel);
+      worker.terminate();
+      run();
+    }
+
+    const cancel = (): void => finish(() => reject(signal.reason));
+    signal.addEventListener("abort", cancel, { once: true });
+    worker.onerror = (event) => finish(() => reject(new Error(`CAD 解析线程失败：${event.message}`)));
+    worker.onmessageerror = () => finish(() => reject(new Error("无法读取 CAD 解析结果")));
+    worker.onmessage = ({ data }: MessageEvent<WorkerOutMessage>) => {
+      if (finished) return;
+      if (data.type === "chunk") {
+        const offset = streamed.length;
+        for (const mesh of data.meshes) streamed.push(mesh);
+        for (const batch of data.batches) packed.push({ ...batch, members: batch.members.map((i) => i + offset) });
+        try {
+          append(data.meshes, data.batches);
+          stopTicker();
+          report({ ratio: null, label: `已生成 ${streamed.length} 个部件…` });
+        } catch (error) {
+          finish(() => reject(error));
+        }
+      } else if (data.type === "done") {
+        const buffers = streamed.length ? { meshes: streamed, batches: packed, logs }
+          : { meshes: data.meshes, batches: data.batches ?? [], logs };
+        if (cacheKey !== null) cacheStep(cacheKey, buffers);
+        finish(() => resolve(buffers));
+      } else if (data.type === "error") {
+        finish(() => reject(new Error(data.error)));
+      } else if (data.type === "log") {
+        logs.push(data.text);
+      } else if (data.type === "fingerprint") {
+        cacheKey = `${quality}:${data.fingerprint}`;
+        const buffers = cachedStep(cacheKey);
+        if (buffers) {
+          report({ ratio: 1, label: "从本页缓存恢复网格" });
+          finish(() => resolve(buffers));
+        } else {
+          worker.postMessage({ type: "cache-miss" });
+        }
+      } else if (data.type === "progress") {
+        stopTicker();
+        const { stage, ratio, label } = data;
+        report({ ratio, label: stage === "transfer" || stage === "tessellate" ? `${label}…` : label });
+        if (stage !== "transfer" && stage !== "tessellate") return;
+        // Each native phase is synchronous inside the worker and has no fractional progress.
+        const start = performance.now();
+        ticker = window.setInterval(() => {
+          const seconds = Math.max(1, Math.round((performance.now() - start) / 1000));
+          const hint = stage === "tessellate" && seconds >= 12 && quality !== "fast"
+            ? " · 可取消后改用「快速」精度" : "";
+          report({ ratio: null, label: `${label}… 已用 ${seconds}s${hint}` });
+        }, 1000);
+      }
+    };
+
+    try {
+      // File is a structured-cloned Blob handle. The worker owns the read buffer and can
+      // read it while starting the engine. Cancelling terminates both operations.
+      const params = format === "brep" ? CAD_QUALITY_PRESETS[quality] :
+        { ...CAD_QUALITY_PRESETS[quality], linearUnit: "millimeter" };
+      const streamParts = !!onParts && forViewer && format === "step" && file.size >= 64 * 1024 * 1024;
+      worker.postMessage({ file, format, params, forViewer, streamParts });
+    } catch (error) {
+      finish(() => reject(error));
+    }
+  });
+}
+
+/** OCCT complains about recoverable import problems on stderr; surface the first few. */
+function collectEngineWarnings(logs: string[]): string[] {
+  const unique = [...new Set(logs.map((line) => line.trim()).filter((line) => line.length > 0))];
+  const warnings = unique.slice(0, 3).map((line) => `CAD 引擎提示：${line}`);
+  if (unique.length > 3) {
+    warnings.push(`CAD 引擎另有 ${unique.length - 3} 条提示（已折叠）`);
+  }
+  return warnings;
+}

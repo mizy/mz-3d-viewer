@@ -90,6 +90,28 @@ async function checkInPage(label, evaluate, input) {
 }
 
 try {
+  const cpu = await browser.newPage();
+  try {
+    // No import map: resolving a bare Three dependency here would fail.
+    await cpu.route("**/cpu-reader.html", route => route.fulfill({ contentType: "text/html", body: "<title>CPU reader</title>" }));
+    await cpu.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true }));
+    await cpu.goto(`${base}/cpu-reader.html`);
+    const result = await cpu.evaluate(async () => {
+      const { readSurfaceData, probePressure } = await import("/dist-lib/data.js");
+      const file = async path => new File([await (await fetch(path)).blob()], path.split("/").pop());
+      const cad = await readSurfaceData(await file("/samples/step/cube-10x10.stp"));
+      const cube = await readSurfaceData(await file("/samples/stl/cube-10x10.stl"));
+      const facet = "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet";
+      const solids = ["solid-shell", "endfacet"].map(name => `solid ${name}\n${facet}\nendsolid ${name}`).join("\n");
+      const ascii = await readSurfaceData(new File([solids], "named.stl"));
+      const field = await readSurfaceData(await file("/samples/pressure/plate.vtp"));
+      return { stl: [cube.parts[0].position.length / 9, ascii.parts[0].bounds, ascii.parts[0].normal[2], ascii.parts[0].groups.map(group => group.name)], gpu: Boolean(navigator.gpu), hasScene: "root" in cad, parts: cad.parts.length,
+        triangles: cad.parts[0].index.length / 3, p: probePressure(field.parts[0], 0, [0, 0, 0]) };
+    });
+    assert.deepEqual(result, { stl: [12, [0, 0, 0, 1, 1, 0], 1, ["solid-shell", "endfacet"]], gpu: false, hasScene: false, parts: 1, triangles: 12, p: 100 });
+    console.log("✓ CPU data entry decodes binary/ASCII STL, STEP and VTP and probes pressure without Three or WebGPU");
+  } finally { await cpu.close(); }
+
   await page.goto(`${base}/scripts/package-demo.html`, { waitUntil: "load" });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 60000 });
 
@@ -126,6 +148,42 @@ try {
   assert.equal(headless.mmPerUnit, null, "STL declares no unit, and the package says so");
   assert(headless.meshes > 0, "headless parse returned geometry");
   console.log(`✓ 无渲染器的 parseModel 路径（${headless.meshes} 个网格，单位未知）`);
+  const parity = await page.evaluate(async () => {
+    const { parseModel, readSurfaceData } = await import("/dist-lib/index.js");
+    const { STLLoader } = await import("three/addons/loaders/STLLoader.js");
+    const facet = "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1e0 0 0\nvertex 0 1 0\nendloop\nendfacet";
+    const text = ["one", "two"].map(name => `solid ${name}\n${facet}\nendsolid ${name}`).join("\n");
+    const binary = await (await fetch("/samples/stl/cube-10x10.stl")).arrayBuffer();
+    new Uint8Array(binary).set([...new TextEncoder().encode("solid COLOR="), 127, 254, 31, 128]);
+    new DataView(binary).setUint16(84 + 48, 0x8000, true);
+    const files = [new File(["\ufeff", text], "two.stl"), new File([binary], "cube.stl")];
+    for (const file of files) {
+      const model = await parseModel(file);
+      const geometry = model.root.geometry;
+      const part = model.data.parts[0];
+      const reference = new STLLoader().parse(await file.arrayBuffer());
+      for (const attribute of ["position", "normal", "color"]) {
+        const values = geometry.getAttribute(attribute)?.array;
+        const expected = reference.getAttribute(attribute)?.array;
+        if (values !== part[attribute === "color" ? "colors" : attribute] ||
+            values?.length !== expected?.length || values?.some((v, i) => v !== expected[i])) return false;
+      }
+      if (!model.root.isMesh || model.root.name !== file.name || geometry.alpha !== reference.alpha ||
+          JSON.stringify(geometry.groups) !== JSON.stringify(reference.groups) ||
+          JSON.stringify(geometry.userData.groupNames) !== JSON.stringify(reference.userData.groupNames)) return false;
+      geometry.dispose();
+      model.root.material.dispose();
+      reference.dispose();
+    }
+    const controller = new AbortController();
+    const pending = readSurfaceData(files[0], { signal: controller.signal });
+    controller.abort();
+    const aborted = await pending.then(() => false, e => e.name === "AbortError");
+    const invalid = await readSurfaceData(new File([binary.slice(0, 100)], "truncated.stl")).then(() => false, () => true);
+    return aborted && invalid;
+  });
+  assert(parity, "STL arrays, named solids, Magics colors, cancellation and invalid files");
+  console.log("✓ ASCII solids and binary colors match the previous STL decoder; the SDK mesh shares CPU arrays");
   const gltf = await checkInPage("Headless GLB parsing", () => window.__pkg.parseOnly("/samples/gltf/Duck.glb"));
   assert.equal(gltf.format, "gltf");
   assert.equal(gltf.warnings, 0, "headless glTF can check compressed texture support without a renderer");

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, "dist");
 
-/** Cached on first use instead of at install time: 7.6MB of wasm. */
+/** Wasm and its glue are cached separately from the app shell. */
 const CAD_ENGINE_PATHS = ["wasm/occt/occt-import-js.js", "wasm/occt/occt-import-js.wasm"];
 
 async function listFiles(dir, prefix = "") {
@@ -68,7 +68,7 @@ async function main() {
       revision: digests.get(file)
     }));
 
-  const template = await readFile(path.join(root, "scripts", "sw-template.js"), "utf8");
+  const template = await readFile(path.join(root, "src", "pwa", "appEngine", "service-worker.template.js"), "utf8");
   const sw = template
     .replace("__BUILD__", build)
     .replace("__PRECACHE__", JSON.stringify(precache, null, 2))

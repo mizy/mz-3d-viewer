@@ -1,0 +1,44 @@
+--- a/occt/src/StepFile/step.lex
++++ b/occt/src/StepFile/step.lex
+@@ -23,7 +23,7 @@
+ */
+ %option c++
+ %option 8bit warn nodefault
+-%option noyywrap
++%option noyywrap never-interactive
+ %option yyclass="step::scanner"
+ 
+ %top{
+@@ -97,7 +97,15 @@
+ <Text>[\n]         { yymore(); yylineno ++; }   /* newline in text string - increment line counter and keep collecting yytext */
+ <Text>[']          { yymore(); }                /* single ' inside text string - keep collecting yytext*/
+ <Text>[^\n']+      { yymore(); }                /* a sequence of any characters except ' and \n - keep collecting yytext */
+-<Text>[']/[" "\n\r]*[\)\,]    { BEGIN(INITIAL); CreateNewText(YYText(),YYLeng()); SetTypeArg(Interface_ParamText); return(token::QUID); } /* end of string (apostrophe followed by comma or closing parenthesis) - reset the scanner to initial state, record the value of all yytext collected */
++<Text>['][" "\n\r]*[\)\,]    {
++                        int end = YYLeng() - 1;
++                        while (YYText()[end - 1] != '\'') --end;
++                        yyless(end);
++                        BEGIN(INITIAL);
++                        CreateNewText(YYText(),YYLeng());
++                        SetTypeArg(Interface_ParamText);
++                        return(token::QUID);
++                      }
+ 
+ "	"	{;}
+ " "		{;}
+@@ -105,8 +113,13 @@
+ [\r]    	{;} /* abv 30.06.00: for reading DOS files */
+ [\0]+		{;} /* fix from C21. for test load e3i file with line 15 with null symbols */
+ 
+-#[0-9]+/=		{ CreateNewText(YYText(),YYLeng()); return(token::ENTITY); }
+-#[0-9]+/[ 	]*=	{ CreateNewText(YYText(),YYLeng()); return(token::ENTITY); }
++#[0-9]+[ \t]*=     {
++                        int end = YYLeng() - 1;
++                        while (YYText()[end - 1] == ' ' || YYText()[end - 1] == '\t') --end;
++                        yyless(end);
++                        CreateNewText(YYText(),YYLeng());
++                        return(token::ENTITY);
++                      }
+ #[0-9]+		{ CreateNewText(YYText(),YYLeng()); return(token::IDENT); }
+ [-+0-9][0-9]*	{ CreateNewText(YYText(),YYLeng()); SetTypeArg(Interface_ParamInteger); return(token::QUID); }
+ [-+\.0-9][\.0-9]+	{ CreateNewText(YYText(),YYLeng()); SetTypeArg(Interface_ParamReal); return(token::QUID); }

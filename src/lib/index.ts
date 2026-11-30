@@ -5,14 +5,20 @@
  * The heavy parts are already inside: OpenCascade runs in a classic worker, and the worker plus its
  * wasm are the three files next to this module (`occt/`). Nothing is uploaded anywhere.
  */
-export { configureCadAssets, type CadAssetOptions } from "../cadAssets";
-export { WebGPUUnavailableError } from "../renderer/createRenderer";
+export { configureCadAssets, type CadAssetOptions } from "../loaders/cad/cadAssets";
+export { WebGPUUnavailableError } from "../renderer/frames/createRenderer";
 
-export { ACCEPTED_EXTENSIONS, detectFormat } from "../loaders/openFiles";
-export { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/step";
-export type { LoadProgress, ModelFormat, ParsedModel, ProgressReporter } from "../loaders/types";
-export type { DisplayStyle, MaterialPreset } from "../viewer/appearance";
-export type { PickMode, SectionCut, StandardView } from "../viewer/stage";
+export { ACCEPTED_EXTENSIONS, detectFormat } from "../loaders/files/formats";
+export { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cad/step";
+export type { LoadProgress, ModelFormat, ParsedModel, ProgressReporter } from "../loaders/mesh/types";
+export type { DisplayStyle, MaterialPreset } from "../renderer/geometry/appearance";
+export type { CameraView, PickMode, SectionCut, StandardView } from "../viewer/stage";
+export type { GraphicsMode } from "../renderer/frames/navigationQuality";
 
 export { parseFiles, parseModel, type ParseOptions } from "./parse";
 export { createModelViewer, type ModelViewer, type ViewerOptions } from "./viewer";
+
+export { readSurfaceData } from "./readSurfaceData";
+export type { SurfaceDataset } from "../data/catalog/dataset";
+export type { SurfacePart, PressureField } from "../data/arrays/surface";
+export { probePressure } from "../postprocessing/fields/pressure";

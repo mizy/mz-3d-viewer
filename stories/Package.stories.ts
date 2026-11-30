@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "storybook/preview-api";
 import type { Meta, StoryObj } from "@storybook/html-vite";
-import type { ParsedModel } from "../src/loaders/types";
-import { disposeObject } from "../src/viewer/dispose";
+import type { ParsedModel } from "../src/loaders/mesh/types";
+import { disposeObject } from "../src/renderer/frames/dispose";
 import {
   ACCEPTED_EXTENSIONS,
   CAD_QUALITY_PRESETS,

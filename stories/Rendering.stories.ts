@@ -4,8 +4,8 @@ import type { Meta, StoryObj } from "@storybook/html-vite";
 import type { DisplayStyle, MaterialPreset, ModelViewer } from "../src/lib";
 import type { Projection, Stage, StandardView } from "../src/viewer/stage";
 import { createDemo } from "../src/viewer/demo";
-import { bindCanvasClick } from "../src/ui/canvasSelection";
-import { createInspectionHover } from "../src/ui/inspectionHover";
+import { bindCanvasClick } from "../src/interaction/picking/canvasSelection";
+import { createInspectionHover } from "../src/interaction/picking/inspectionHover";
 import { fetchSample, loadSample, SAMPLES, useViewer, type ViewerUi } from "./support";
 
 type Args = {

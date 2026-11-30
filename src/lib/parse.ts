@@ -1,7 +1,8 @@
 import type * as THREE from "three/webgpu";
-import { ACCEPTED_EXTENSIONS, parseOne, primaryFiles } from "../loaders/openFiles";
-import type { LoadProgress, ParsedModel } from "../loaders/types";
-import type { CadQuality } from "../loaders/step";
+import { parseOne } from "../viewer/parseOne";
+import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/files/formats";
+import type { LoadProgress, ParsedModel } from "../loaders/mesh/types";
+import type { CadQuality } from "../loaders/cad/step";
 
 /**
  * Stand-in for a renderer when parsing headlessly. glTF only asks it whether compressed KTX2

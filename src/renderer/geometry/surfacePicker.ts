@@ -1,0 +1,59 @@
+import type * as THREE from "three/webgpu";
+import { PickScene } from "./pickScene";
+import { PickPass } from "./pickPass";
+import { resolveSurfaceHit, type SurfaceHit } from "./surfaceHit";
+import { edgeAt } from "./buildEdges";
+export type PickOptions = Readonly<{ snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean }>;
+type PickView = {
+  camera(): THREE.Camera;
+  pixelRatio(): number;
+  planes(): THREE.Plane[];
+  pickMode(): "body" | "face";
+  showEdges(): boolean;
+};
+
+/** WebGPU adapter for screen-space pick requests. Input tools consume hits through Stage.pick. */
+export class SurfacePicker {
+  readonly scene = new PickScene();
+  private readonly pickPass: PickPass;
+  private version = 0;
+  constructor(renderer: THREE.WebGPURenderer, private readonly canvas: HTMLCanvasElement, private readonly view: PickView) {
+    this.pickPass = new PickPass(renderer, this.scene);
+  }
+  invalidate(): void { this.version++; }
+  setModels(models: Parameters<PickScene["setModels"]>[0]): void {
+    this.scene.setModels(models);
+    if (!models.length) this.pickPass.dispose();
+    this.invalidate();
+  }
+  dispose(): void {
+    this.pickPass.dispose();
+    this.scene.dispose();
+  }
+  async pick(clientX: number, clientY: number, options: PickOptions): Promise<SurfaceHit | null> {
+    const viewport = this.canvas.getBoundingClientRect();
+    if (viewport.width < 1 || viewport.height < 1) return null;
+    const ndcX = (clientX - viewport.left) / viewport.width * 2 - 1;
+    const ndcY = 1 - (clientY - viewport.top) / viewport.height * 2;
+    if (Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return null;
+
+    const camera = this.view.camera();
+    const version = this.version;
+    const faceMode = options.inspect === true && this.view.pickMode() === "face";
+    const sample = await this.pickPass.pick({
+      camera, ndcX, ndcY, version, snap: options.snap, triangle: options.triangle === true || (faceMode && options.exact !== true),
+      pixelRatio: this.view.pixelRatio(),
+      edges: faceMode && this.view.showEdges(),
+      prepare: (edges, lineScale) => this.scene.sync(this.view.planes(), edges, lineScale)
+    });
+    if (sample === null || version !== this.version || camera !== this.view.camera()) return null;
+    const entity = this.scene.entity(sample.id);
+    if (entity === undefined) return null;
+    const line = sample.edgeIndex === null ? undefined : this.scene.edgeLine(sample.id);
+    const edge = line === undefined || sample.edgeIndex === null ? null : edgeAt(line, sample.edgeIndex);
+    return resolveSurfaceHit(entity, sample, {
+      camera, viewport, planes: this.view.planes(), faceMode, edge,
+      exact: options.exact === true, snap: options.snap === true
+    });
+  }
+}

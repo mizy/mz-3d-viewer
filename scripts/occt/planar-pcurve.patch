@@ -1,0 +1,46 @@
+--- a/occt/src/BRep/BRep_Tool.cxx
++++ b/occt/src/BRep/BRep_Tool.cxx
+@@ -33,9 +33,11 @@
+ #include <BRep_TVertex.hxx>
+ #include <ElSLib.hxx>
+ #include <Geom2d_Curve.hxx>
++#include <Geom2d_Line.hxx>
+ #include <Geom2d_TrimmedCurve.hxx>
+ #include <Geom2dAdaptor.hxx>
+ #include <Geom_Curve.hxx>
++#include <Geom_Line.hxx>
+ #include <Geom_OffsetSurface.hxx>
+ #include <Geom_Plane.hxx>
+ #include <Geom_RectangularTrimmedSurface.hxx>
+@@ -54,6 +56,8 @@
+ #include <Poly_Triangulation.hxx>
+ #include <Precision.hxx>
+ #include <ProjLib_ProjectedCurve.hxx>
++#include <ProjLib_ProjectOnPlane.hxx>
++#include <ProjLib_Plane.hxx>
+ #include <Standard_NoSuchObject.hxx>
+ #include <Standard_NullObject.hxx>
+ #include <TopExp.hxx>
+@@ -393,6 +397,22 @@
+     C3D = Handle(Geom_Curve)::DownCast(C3D->Transformed(aTrsf));
+     f = C3D->TransformedParameter(f, aTrsf);
+     l = C3D->TransformedParameter(l, aTrsf);
++  }
++
++  // The generic path wraps and copies the line in two trimmed curves before
++  // returning the untrimmed 2D basis. Use the same projectors directly when
++  // projection preserves the line parametrization and valid increasing range.
++  if (C3D->DynamicType() == STANDARD_TYPE(Geom_Line) && f < l)
++  {
++    const gp_Ax3& plane = GP->Position();
++    ProjLib_ProjectOnPlane project(plane, plane.Direction());
++    Handle(GeomAdaptor_Curve) line = new GeomAdaptor_Curve(C3D, f, l);
++    project.Load(line, Precision::Approximation(), Standard_True);
++    if (project.GetType() == GeomAbs_Line && project.FirstParameter() < project.LastParameter())
++    {
++      ProjLib_Plane projected(GP->Pln(), project.Line());
++      return new Geom2d_Line(projected.Line());
++    }
+   }
+ 
+   // Perform projection

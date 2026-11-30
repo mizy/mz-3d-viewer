@@ -8,6 +8,7 @@ export function createEntities(stage: Stage): () => void {
   const list = document.getElementById("entityList")!;
   const isolate = document.getElementById("isolatePartBtn") as HTMLButtonElement;
   const clear = document.getElementById("clearPartBtn") as HTMLButtonElement;
+  let renderedCount = 0;
   let renderedId: string | null = null;
   const empty = document.createElement("li");
   empty.className = "empty";
@@ -21,12 +22,23 @@ export function createEntities(stage: Stage): () => void {
     const handle = stage.active;
     toggle.disabled = handle === null;
     if (!handle) close();
+    if (renderedId !== null && renderedId !== handle?.id) {
+      renderedId = null;
+      list.replaceChildren();
+    }
+    // A closed panel must not build thousands of rows ahead of the first model frame.
+    if (panel.hidden) return;
     document.getElementById("entityCount")!.textContent = `${handle?.parts.length ?? 0}`;
     isolate.disabled = clear.disabled = handle?.selectedPart == null;
     if (renderedId !== (handle?.id ?? null)) {
       renderedId = handle?.id ?? null;
       list.replaceChildren();
-      handle?.parts.forEach((part, index) => {
+      renderedCount = 0;
+    }
+    if (handle && renderedCount < handle.parts.length) {
+      empty.remove();
+      for (let index = renderedCount; index < handle.parts.length; index++) {
+        const part = handle.parts[index];
         const name = part.mesh.name || `部件 ${index + 1}`;
         const item = document.createElement("li");
         item.className = "entity-row";
@@ -49,7 +61,8 @@ export function createEntities(stage: Stage): () => void {
         fit.addEventListener("click", () => { stage.selectPart(index); stage.fitToPart(index); render(); });
         item.append(pick, visibility, fit);
         list.append(item);
-      });
+      }
+      renderedCount = handle.parts.length;
     }
     const query = search.value.trim().toLocaleLowerCase();
     let matches = 0;

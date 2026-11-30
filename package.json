@@ -14,7 +14,8 @@
     "dev": "vite",
     "storybook": "storybook dev -p 6006",
     "build:storybook": "storybook build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node scripts/verify-architecture.mjs",
+    "verify:architecture": "node scripts/verify-architecture.mjs",
     "build": "vite build && node scripts/write-sw.mjs",
     "preview": "vite preview --port 8901",
     "serve:dist": "node scripts/serve-dist.mjs",
@@ -23,6 +24,9 @@
     "verify:inspection": "node scripts/verify-inspection.mjs",
     "verify:storybook": "node scripts/verify-storybook.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",
+    "verify:performance": "node scripts/verify-performance.mjs",
+    "verify:pressure": "node scripts/verify-pressure.mjs",
+    "verify:large-step": "node scripts/verify-large-step.mjs",
     "verify:launch": "node scripts/verify-launch.mjs",
     "icons": "python3 scripts/make-icons.py",
     "samples:3mf": "python3 scripts/make-3mf-samples.py",
@@ -35,7 +39,9 @@
     "@types/node": "^22.20.5",
     "@types/three": "^0.187.0",
     "occt-import-js": "^0.0.23",
+    "oxc-parser": "0.127.0",
     "playwright": "^1.63.0",
+    "saxes": "6.0.0",
     "storybook": "10.6.8",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
@@ -47,6 +53,10 @@
     ".": {
       "types": "./dist-lib/types/lib/index.d.ts",
       "import": "./dist-lib/index.js"
+    },
+    "./data": {
+      "types": "./dist-lib/types/lib/data.d.ts",
+      "import": "./dist-lib/data.js"
     },
     "./occt/*": "./dist-lib/occt/*",
     "./package.json": "./package.json"

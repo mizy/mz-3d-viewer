@@ -495,7 +495,7 @@ if (remoteUrl === null) {
 check("外壳预缓存：哈希资源 + worker + 图标", swState.hasHashedShell === true && swState.hasWorker === true && swState.hasIcons === true,
   `${swState.entries} 个条目，缓存 ${(swState.names ?? []).join(", ")}`);
 
-// The engine is warmed by the page (src/pwa/cadEngineWarm.ts) and verified against the built
+// The engine is warmed by the page (src/pwa/appEngine/cadEngineWarm.ts) and verified against the built
 // bytes, because "it is in some cache" is exactly the claim that was wrong before.
 const cadReady = await page
   .waitForFunction(() => window.__mzViewer?.cadEngine().status === "ready", null, { timeout: 150000 * timeoutScale })

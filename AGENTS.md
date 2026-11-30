@@ -1,10 +1,9 @@
 # MZ 3D Viewer development
 
-- Start at `src/main.ts` and follow the entry point for the feature you are
-  changing. Group code by what it owns. Loading belongs in `src/loaders/`,
-  scene state in `src/viewer/`, DOM wiring in `src/ui/`, and installation and
-  offline caching in `src/pwa/`. Give a feature its own folder when its code
-  and contracts span several files, as in `src/viewer/edges/`.
+- Start at `src/main.ts` and follow the feature entry point. Organize the six domains
+  as domain / responsibility / implementation, following `docs/architecture.md`.
+  Keep scene composition in `src/viewer/`, DOM wiring in `src/ui/`, and public SDK
+  entries in `src/lib/`. `pnpm verify:architecture` checks domain placement and imports.
 - Keep contracts explicit at the boundary. Use named input objects for more
   than four related inputs, concrete result types, and tagged success/error
   responses across workers. Document who owns transferred buffers, who can

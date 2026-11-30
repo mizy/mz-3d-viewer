@@ -18,6 +18,7 @@ const out = path.join(root, "dist-lib");
 const occtSource = path.join(root, "public", "wasm", "occt");
 const OCCT_FILES = [
   "step-worker.js",
+  "cad-batches.js",
   "occt-import-js.js",
   "occt-import-js.wasm",
   "license.occt.txt",
@@ -39,10 +40,15 @@ run("pnpm", ["exec", "tsc", "-p", "tsconfig.lib.json"]);
 
 console.log("→ 复制 OpenCascade 资源与许可");
 const occtOut = path.join(out, "occt");
+await cp(path.join(root, "public", "licenses"), path.join(out, "licenses"), { recursive: true });
 await mkdir(occtOut, { recursive: true });
 await cp(path.join(root, "node_modules", "three", "LICENSE"), path.join(out, "LICENSE.three.txt"));
 for (const file of OCCT_FILES) {
   await cp(path.join(occtSource, file), path.join(occtOut, file));
+}
+await mkdir(path.join(occtOut, "source"), { recursive: true });
+for (const file of ["build.sh", "prepare.py", "viewer-export.hpp", "large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch"]) {
+  await cp(path.join(root, "scripts", "occt", file), path.join(occtOut, "source", file));
 }
 
 const entries = await readdir(out, { recursive: true });
@@ -51,7 +57,7 @@ for (const entry of entries) {
   const info = await stat(path.join(out, entry));
   if (info.isFile()) bytes += info.size;
 }
-const missing = ["index.js", "index.js.map", "types/lib/index.d.ts", "LICENSE.three.txt", ...OCCT_FILES.map((file) => path.join("occt", file))]
+const missing = ["data.js", "types/lib/data.d.ts", "index.js", "index.js.map", "types/lib/index.d.ts", "LICENSE.three.txt", ...OCCT_FILES.map((file) => path.join("occt", file))]
   .filter((file) => !entries.includes(file.replaceAll("\\", "/")));
 if (missing.length > 0) {
   throw new Error(`产物缺少：${missing.join(", ")}`);

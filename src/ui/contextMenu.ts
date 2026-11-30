@@ -1,4 +1,4 @@
-import type { DisplayStyle } from "../viewer/appearance";
+import type { DisplayStyle } from "../renderer/geometry/appearance";
 import type { Stage } from "../viewer/stage";
 
 export type ContextMenuActions = Readonly<{

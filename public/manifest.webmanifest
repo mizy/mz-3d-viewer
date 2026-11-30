@@ -19,6 +19,7 @@
     {
       "action": "./",
       "accept": {
+        "application/xml": [".vtp"],
         "model/stl": [".stl"],
         "model/obj": [".obj"],
         "model/gltf-binary": [".glb"],

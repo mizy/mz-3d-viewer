@@ -1,0 +1,503 @@
+/** WebGPU regression and file-open benchmark. Pass --model=/path/to/assembly.step for a real model. */
+import assert from "node:assert/strict";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const arg = (name) => process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
+const url = arg("url") ?? "http://localhost:8899/";
+const offline = process.argv.includes("--offline");
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const errors = [];
+let fixtureDir;
+
+async function openPage() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
+    serviceWorkers: offline ? "allow" : "block", reducedMotion: "reduce" });
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("response", (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.addInitScript(() => {
+    window.cadMessages = [];
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        super(url, options);
+        if (String(url).includes("step-worker.js")) this.addEventListener("message", ({ data }) => {
+          if (["progress", "chunk", "done", "fingerprint"].includes(data.type)) {
+            window.cadMessages.push({ type: data.type, stage: data.stage, time: performance.now() });
+          }
+        });
+      }
+    };
+  });
+  await page.goto(url);
+  await page.waitForFunction(() => window.__mzViewer?.backend === "webgpu");
+  if (offline) {
+    await page.waitForFunction(() => navigator.serviceWorker.controller && window.__mzViewer.cadEngine().status === "ready");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Network.clearBrowserCache");
+    await page.context().setOffline(true);
+    await page.reload();
+    await page.waitForFunction(() => window.__mzViewer?.backend === "webgpu" && window.__mzViewer.stage.modelList.length === 0);
+  }
+  return page;
+}
+
+async function fixture() {
+  const cube = await readFile(new URL("../samples/step/cube-10x10.stp", import.meta.url), "utf8");
+  const [header, rest] = cube.split("DATA;");
+  const entities = rest.slice(0, rest.indexOf("ENDSEC;"));
+  const solids = Array.from({ length: 96 }, (_, part) => {
+    const dx = part % 12 * 15;
+    const dy = Math.floor(part / 12) * 15;
+    return entities.replace(/#(\d+)/g, (_, id) => `#${Number(id) + part * 1000}`)
+      .replace(/(CARTESIAN_POINT\('[^']*',\()([^)]*)/g, (_, prefix, values) => {
+        const [x, y, z] = values.split(",").map(Number);
+        return `${prefix}${x + dx}.,${y + dy}.,${z}.`;
+      })
+      .replaceAll("Cube 10x10", `Cube ${part + 1}`);
+  });
+  // Use a disk-backed file to exercise the large-import path without a large repo fixture.
+  fixtureDir = await mkdtemp(join(tmpdir(), "mz-stream-step-"));
+  const path = join(fixtureDir, "96-part-benchmark.stp");
+  await writeFile(path, `${header}DATA;${solids.join("")}ENDSEC;\nEND-ISO-10303-21;\n`);
+  const padding = Buffer.alloc(1024 * 1024, 32);
+  for (let i = 0; i < 64; i++) await appendFile(path, padding);
+  return path;
+}
+
+async function load(page, file, waitForEdges = false, inspectStream = false) {
+  await page.evaluate(() => {
+    window.cadMessages.length = 0;
+    const { stage } = window.__mzViewer;
+    const original = stage.onRender;
+    const oldId = stage.active?.id;
+    const frames = window.importFrames = { start: performance.now(), first: null, full: null };
+    stage.onRender = () => {
+      original?.();
+      const model = stage.active;
+      if (!model || model.id === oldId || stage.graphicsFrame.triangles <= 1) return;
+      const frame = { ms: Math.round(performance.now() - frames.start), parts: model.parts.length,
+        triangles: model.stats.triangles, draws: stage.graphicsFrame.drawCalls };
+      frames.first ??= frame;
+      if (!model.loading) {
+        frames.full = frame;
+        stage.onRender = original;
+      }
+    };
+  });
+  await page.locator("#fileInput").setInputFiles(file);
+  if (inspectStream) await pickWhileLoading(page);
+  await page.waitForFunction(() => window.importFrames.full || document.querySelector("#toast.error:not([hidden])"),
+    null, { timeout: typeof file === "string" ? 900_000 : 30_000 });
+  const failed = await page.locator("#toast.error:not([hidden])").allTextContents();
+  if (failed.length) throw new Error(failed[0]);
+  if (inspectStream) {
+    assert(await page.evaluate(() => {
+      const { stage } = window.__mzViewer;
+      const { model, mesh, face } = window.streamPick;
+      const same = stage.active === model && model.parts[model.selectedPart]?.mesh === mesh &&
+        model.selectedFace?.start === face.start && model.selectedFace.count === face.count;
+      stage.selectPart(null);
+      return same;
+    }), "the selected CAD face and its part survive the remaining chunks");
+  }
+  if (waitForEdges) await page.waitForFunction(() => window.__mzViewer.stage.active.edges !== null, null, { timeout: 120_000 });
+  const { first, full, messages, elapsed } = await page.evaluate(() => ({
+    ...window.importFrames, messages: window.cadMessages, elapsed: Math.round(performance.now() - window.importFrames.start)
+  }));
+  const begin = messages.find(({ stage }) => stage === "transfer")?.time;
+  const mesh = messages.find(({ stage }) => stage === "tessellate")?.time;
+  const done = messages.find(({ type }) => type === "done")?.time;
+  return { openMs: first.ms, initialParts: first.parts, initialTriangles: first.triangles, completeMs: full.ms,
+    edgeReadyMs: waitForEdges ? elapsed : undefined,
+    convertMs: begin !== undefined && mesh !== undefined ? Math.round(mesh - begin) : undefined,
+    meshMs: done !== undefined && mesh !== undefined ? Math.round(done - mesh) : undefined,
+    parsed: done !== undefined, chunks: messages.filter(({ type }) => type === "chunk").length,
+    parts: full.parts, triangles: full.triangles, draws: full.draws };
+}
+
+async function pickWhileLoading(page) {
+  await page.waitForFunction(() => window.importFrames.first || document.querySelector("#toast.error:not([hidden])"),
+    null, { timeout: 900_000 });
+  const picked = await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const model = stage.active;
+    if (!model?.loading) throw new Error("expected an incomplete model on its first frame");
+    const image = new Image();
+    image.src = await stage.captureNextFrame();
+    await image.decode();
+    const thumbnail = new OffscreenCanvas(128, 80);
+    const context = thumbnail.getContext("2d");
+    context.drawImage(image, 0, 0, thumbnail.width, thumbnail.height);
+    const pixels = context.getImageData(0, 0, thumbnail.width, thumbnail.height).data;
+    let visible = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i + 1] - pixels[1]) +
+          Math.abs(pixels[i + 2] - pixels[2]) > 30) visible++;
+    }
+    if (!model.loading || visible < 10) throw new Error("no visible geometry in the partial PNG");
+    const canvas = document.getElementById("view").getBoundingClientRect();
+    while (model.loading) {
+      for (const { mesh } of model.parts.slice(0, 40)) {
+        const geometry = mesh.geometry;
+        const p = geometry.getAttribute("position");
+        const world = stage.camera.position.clone().set(0, 0, 0);
+        for (let i = 0; i < 3; i++) {
+          const vertex = geometry.index?.getX(i) ?? i;
+          world.x += p.getX(vertex) / 3;
+          world.y += p.getY(vertex) / 3;
+          world.z += p.getZ(vertex) / 3;
+        }
+        const ndc = mesh.localToWorld(world).project(stage.camera);
+        if (Math.abs(ndc.x) >= 1 || Math.abs(ndc.y) >= 1) continue;
+        const hit = await stage.pick(canvas.left + (ndc.x + 1) * canvas.width / 2,
+          canvas.top + (1 - ndc.y) * canvas.height / 2, { inspect: true });
+        if (hit?.face && model.loading) {
+          stage.selectHit(hit);
+          window.streamPick = { model, mesh: hit.mesh, face: hit.face };
+          return true;
+        }
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    return false;
+  });
+  assert(picked, "exact face pick succeeds on an incomplete rendered assembly");
+}
+
+async function cancelDuringStream(page, file) {
+  await page.locator("#demoBtn").click();
+  const prior = await page.evaluate(() => window.__mzViewer.stage.active.id);
+  await page.locator("#fileInput").setInputFiles(file);
+  await page.waitForFunction(() => window.__mzViewer.stage.active?.loading, null, { timeout: 900_000 });
+  await page.evaluate(() => {
+    const viewer = window.__mzViewer;
+    viewer.setProjection(viewer.stage.projectionKind === "perspective" ? "orthographic" : "perspective");
+  });
+  await page.locator("#cancelBtn").click();
+  await page.waitForFunction((id) => {
+    const { stage } = window.__mzViewer;
+    return stage.modelList.length === 1 && stage.active?.id === id && document.querySelector("#progressWrap").hidden &&
+      document.querySelector("#projectionOrthographic").checked === (stage.projectionKind === "orthographic");
+  }, prior);
+  await page.locator("#brandLink").click();
+  console.log("✓ cancelling a visible partial import restores the previous scene");
+}
+
+async function verifyBatches(page) {
+  return page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const model = stage.active;
+    const batch = (stage.viewport?.batches ?? stage.cadSurfaces).get(model);
+    if (!batch) throw new Error("STEP assembly never prepared render batches");
+    await stage.setDisplayStyle("solid");
+    stage.setStandardView("front", false);
+    const image = await stage.captureNextFrame();
+    const batched = stage.graphicsFrame;
+    (stage.viewport?.batches ?? stage.cadSurfaces).delete(model);
+    const reference = await stage.captureNextFrame();
+    const original = stage.graphicsFrame;
+    (stage.viewport?.batches ?? stage.cadSurfaces).set(model, batch);
+
+    stage.setSections([{ axis: "x", ratio: 0.53, reversed: false }]);
+    const clipped = await stage.captureNextFrame();
+    (stage.viewport?.batches ?? stage.cadSurfaces).delete(model);
+    const clippedReference = await stage.captureNextFrame();
+    (stage.viewport?.batches ?? stage.cadSurfaces).set(model, batch);
+    stage.setSections([]);
+
+    const center = model.parts[0].mesh.geometry.boundingBox.getCenter(stage.camera.position.clone());
+    const ndc = model.parts[0].mesh.localToWorld(center).project(stage.camera);
+    const canvas = document.getElementById("view").getBoundingClientRect();
+    const x = canvas.x + (ndc.x + 1) * canvas.width / 2;
+    const y = canvas.y + (1 - ndc.y) * canvas.height / 2;
+    const hit = await stage.pick(x, y, { inspect: true });
+    stage.selectHit(hit);
+    await stage.captureNextFrame();
+    const selected = stage.graphicsFrame.drawCalls;
+    const batches = stage.viewport.batches;
+    const matchesOriginal = async () => {
+      const mixed = await stage.captureNextFrame();
+      batches.delete(model);
+      try { return mixed === await stage.captureNextFrame(); }
+      finally { batches.set(model, batch); }
+    };
+    if (!await matchesOriginal()) throw new Error("selected face changed in the batched image");
+    stage.setHoveredSurface(hit);
+    stage.selectPart(null);
+    if (!await matchesOriginal()) throw new Error("hovered face changed in the batched image");
+    stage.setHoveredSurface(null);
+    stage.setPartVisible(4, false);
+    stage.setPartVisible(16, false);
+    if (!await matchesOriginal()) throw new Error("hidden members changed the batched image");
+    stage.setSections([{ axis: "x", ratio: 0.53, reversed: false }]);
+    if (!await matchesOriginal()) throw new Error("clipped mixed batch image changed");
+    stage.setSections([]);
+    stage.isolatePart(0);
+    if (!await matchesOriginal()) throw new Error("isolated member image changed");
+    stage.showAllParts();
+    stage.setPartVisible(0, false);
+    const hidden = await stage.pick(x, y, { inspect: true });
+    stage.showAllParts();
+    stage.selectPart(null);
+    return { batched, original, samePixels: image === reference && clipped === clippedReference && clipped !== image, face: hit?.face?.count,
+      part: hit?.partIndex, expanded: (stage.picker?.scene ?? stage.pickScene).triangleGeometry.size,
+      details: (stage.picker?.scene ?? stage.pickScene).detailGeometry.size, selected, hidden: hidden === null,
+      visible: model.parts.every(({ mesh }) => mesh.visible) };
+  });
+}
+
+// Measure full batches in a fixed view and compare the submitted indices with the original per-part mesh.
+async function measureMemberStates(page) {
+  return page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const model = stage.active;
+    const owner = stage.viewport.batches.get(model);
+    const partIds = new Map(model.parts.map(({ mesh }, id) => [mesh, id]));
+    const fullBatches = owner.batches.filter(batch => batch.parts.length === 32);
+    if (!fullBatches.length) throw new Error("benchmark needs at least one full batch");
+    const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    const blocks = model.data.parts.flatMap(part => [part.position, part.normal, part.index, part.faceRanges].filter(Boolean));
+    const geometryBytes = new Uint8Array(blocks.reduce((sum, block) => sum + block.byteLength + 4, 0));
+    const lengths = new DataView(geometryBytes.buffer);
+    let offset = 0;
+    for (const block of blocks) {
+      lengths.setUint32(offset, block.byteLength, true);
+      geometryBytes.set(new Uint8Array(block.buffer, block.byteOffset, block.byteLength), offset + 4);
+      offset += block.byteLength + 4;
+    }
+    await stage.setDisplayStyle("solid");
+    stage.setStandardView("iso", false);
+    const captures = {};
+    function verifySubmittedIndices() {
+      const visible = model.parts.map(({ mesh }) => mesh.visible);
+      const base = model.appearance.override.solid;
+      owner.begin(base);
+      try {
+        for (const { surface, parts } of owner.batches) {
+          const g = surface.geometry;
+          const drawing = owner.group.visible && surface.visible;
+          const start = g.drawRange.start;
+          const count = drawing ? Math.min(g.drawRange.count, g.index.count - start) : 0;
+          let cursor = start;
+          for (const mesh of parts) {
+            const wasVisible = visible[partIds.get(mesh)];
+            if (!wasVisible && mesh.visible) throw new Error("hidden member was exposed");
+            if (!wasVisible || mesh.visible) continue;
+            if (!drawing || mesh.material !== base) throw new Error("missing member or incorrect highlight material");
+            const vertexOffset = (mesh.geometry.attributes.position.array.byteOffset - g.attributes.position.array.byteOffset) / 12;
+            for (const index of mesh.geometry.index.array) {
+              if (g.index.array[cursor++] !== index + vertexOffset) throw new Error("batched triangle index changed");
+            }
+          }
+          if (cursor !== start + count) throw new Error("unexpected batched triangles");
+        }
+      } finally { owner.end(); }
+      if (model.parts.some(({ mesh }, i) => mesh.visible !== visible[i])) throw new Error("visibility leaked into the pick pass");
+    }
+    const frame = async (label) => {
+      const png = await stage.captureNextFrame();
+      verifySubmittedIndices();
+      captures[label] = png;
+      return { draws: stage.graphicsFrame.drawCalls, triangles: stage.graphicsFrame.triangles,
+        pixels: await digest(new TextEncoder().encode(png)) };
+    };
+    const all = await frame("all");
+    const rect = stage.renderer.domElement.getBoundingClientRect();
+    // Prefer members actually visible in this view. Complete the set for assemblies with occluded batches.
+    const sampled = new Map();
+    const membership = new Map(fullBatches.flatMap(batch => batch.parts.map(mesh => [mesh, batch])));
+    for (let row = 1; row < 12 && sampled.size < 16; row++) {
+      for (let col = 1; col < 12 && sampled.size < 16; col++) {
+        const hit = await stage.pick(rect.left + col / 12 * rect.width, rect.top + row / 12 * rect.height);
+        const batch = membership.get(hit?.mesh);
+        if (batch && !sampled.has(batch)) sampled.set(batch, hit.partIndex);
+      }
+    }
+    const visibleTargets = sampled.size;
+    for (const batch of fullBatches) {
+      if (sampled.size === 16) break;
+      if (!sampled.has(batch)) sampled.set(batch, partIds.get(batch.parts[31]));
+    }
+    const targets = Array.from(sampled.values());
+    stage.setPartVisible(targets[0], false);
+    const hidden = await frame("hidden");
+    for (const id of targets.slice(1)) stage.setPartVisible(id, false);
+    const scattered = await frame("scattered");
+    stage.showAllParts();
+    stage.selectPart(targets[0]);
+    const selected = await frame("selected");
+    stage.selectPart(null);
+    const restored = await frame("restored");
+    if (restored.pixels !== all.pixels) throw new Error("restoring members changed the image");
+    let pick = null;
+    for (const [u, v] of [[0.5, 0.5], [0.45, 0.55], [0.55, 0.45]]) {
+      const x = rect.left + rect.width * u, y = rect.top + rect.height * v;
+      const hit = await stage.pick(x, y, { inspect: true, exact: true, triangle: true });
+      if (!hit?.face || !hit.localPoint) continue;
+      stage.selectPart(hit.partIndex);
+      const body = await frame("body");
+      stage.selectHit(hit);
+      const faceHighlight = await frame("faceHighlight");
+      stage.selectPart(null);
+      stage.setHoveredSurface(hit);
+      const hover = await frame("hover");
+      stage.setHoveredSurface(null);
+      stage.setPartVisible(hit.partIndex, false);
+      const hiddenHit = await frame("hiddenHit");
+      if ([body, faceHighlight, hover, hiddenHit].some(state => state.pixels === all.pixels)) {
+        throw new Error("visible member did not respond to an inspection state");
+      }
+      const behind = await stage.pick(x, y, { inspect: true, exact: true, triangle: true });
+      stage.showAllParts();
+      if (hit.partIndex === behind?.partIndex) throw new Error("picked a hidden part");
+      pick = { part: hit.partIndex, face: hit.face, triangle: hit.triangleIndex, point: hit.localPoint.toArray(),
+        behind: behind?.partIndex ?? null, body, faceHighlight, hover, hiddenHit };
+      break;
+    }
+    if (!pick) throw new Error("no exact CAD face at the benchmark pixels");
+    return { captures, geometry: await digest(geometryBytes), visibleTargets, targets, all, hidden, scattered, selected, restored, pick };
+  });
+}
+
+// Different opaque submission order can change depth ties in an assembly. Compare decoded
+// pixels and report every discrepancy. The separated-cube fixture below requires exact images.
+async function compareInspectionImage(page, referencePath, current, label) {
+  const baseline = "data:image/png;base64," + (await readFile(referencePath)).toString("base64");
+  const result = await page.evaluate(async ([baseline, current]) => {
+    const [first, second] = await Promise.all([baseline, current].map(async url => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height);
+    }));
+    if (first.width !== second.width || first.height !== second.height) throw new Error("frame size changed");
+    let changed = 0;
+    let beyondRounding = 0;
+    for (let i = 0; i < first.data.length; i += 4) {
+      const diff = Math.max(Math.abs(first.data[i] - second.data[i]), Math.abs(first.data[i + 1] - second.data[i + 1]),
+        Math.abs(first.data[i + 2] - second.data[i + 2]), Math.abs(first.data[i + 3] - second.data[i + 3]));
+      if (diff > 0) changed++;
+      if (diff > 2) beyondRounding++;
+    }
+    return { changed, beyondRounding, total: first.width * first.height };
+  }, [baseline, current]);
+  console.log(`  ${label}: ${result.changed}/${result.total} differing pixels, ${result.beyondRounding} exceed 2 channel levels`);
+  // The index sequence and picked surfaces are checked exactly. Use the image to catch visible shading changes.
+  assert(result.changed / result.total < 0.001 && result.beyondRounding / result.total < 0.0001,
+    label + " differs at 0.1% of pixels or exceeds 2 color levels at 0.01%");
+}
+
+try {
+  if (!process.argv.includes("--model-only")) {
+    const page = await openPage();
+    const file = await fixture();
+    const first = await load(page, file, true);
+    assert.equal(first.parts, 96);
+    assert(first.parsed && first.chunks > 1);
+    const result = await verifyBatches(page);
+    assert(result.samePixels, "batching preserves the captured opaque surfaces");
+    assert(result.batched.drawCalls < result.original.drawCalls / 5);
+    assert.equal(result.batched.triangles, result.original.triangles);
+    assert(result.face > 0 && result.part === 0 && result.expanded === 0 && result.details === 1);
+    assert(result.selected > result.batched.drawCalls && result.selected < result.original.drawCalls);
+    assert(result.hidden && result.visible);
+    await page.locator("#brandLink").click();
+    const warm = await load(page, file);
+    assert(!warm.parsed && warm.parts === first.parts && warm.triangles === first.triangles, "reopen skips the CAD engine");
+    console.log(`✓ 96-part STEP: ${result.original.drawCalls} → ${result.batched.drawCalls} draws, identical PNG, exact face and visibility`);
+    console.log(`✓ session cache: ${first.openMs} ms first open, ${warm.openMs} ms reopen`);
+    await page.locator("#brandLink").click();
+    await page.locator("#cadQualitySelect").evaluate((select) => {
+      select.value = "fast";
+      select.dispatchEvent(new Event("change"));
+    });
+    assert((await load(page, file)).parsed, "a different tessellation preset must parse again");
+    await page.close();
+  }
+  const model = arg("model");
+  if (model) {
+    const real = await openPage();
+    if (process.argv.includes("--cancel-stream")) await cancelDuringStream(real, model);
+    const cold = await load(real, model, true, process.argv.includes("--check-stream"));
+    if (process.argv.includes("--check-stream")) {
+      assert(cold.initialParts < cold.parts && cold.initialTriangles > 0 && cold.openMs < cold.completeMs);
+      console.log("✓ drawable partial frame and exact face selection survive completion");
+    }
+    const shared = await real.evaluate(() => {
+      const { active, activeData } = window.__mzViewer.stage;
+      if (!activeData) return null; // Allows the same benchmark to run against the earlier build.
+      return activeData === active.data && activeData.parts.length === active.parts.length &&
+        active.parts.every(({ mesh }, index) => {
+          const source = activeData.parts[index];
+          return source.position === mesh.geometry.getAttribute("position").array &&
+            source.index === (mesh.geometry.index?.array ?? null) &&
+            (source.normal === null || source.normal === mesh.geometry.getAttribute("normal").array);
+        });
+    });
+    if (shared !== null) assert(shared, "the rendered CAD parts borrow the canonical CPU arrays");
+    if (offline) assert(cold.parsed && cold.triangles > 0, "the real STEP parsed from the cached engine while offline");
+    if (process.argv.includes("--member-states")) {
+      const states = await measureMemberStates(real);
+      const { captures, ...metrics } = states;
+      console.log("Member states", JSON.stringify(metrics));
+      if (arg("save-states")) {
+        await writeFile(arg("save-states"), JSON.stringify(metrics, null, 2));
+        for (const [label, url] of Object.entries(captures)) {
+          await writeFile(arg("save-states") + "." + label + ".png", Buffer.from(url.split(",")[1], "base64"));
+        }
+      }
+      const reference = arg("compare-states");
+      if (reference) {
+        const before = JSON.parse(await readFile(reference, "utf8"));
+        assert.deepEqual(states.targets, before.targets);
+        assert(states.visibleTargets > 0);
+        assert.notEqual(states.scattered.pixels, states.all.pixels);
+        for (const key of ["part", "face", "triangle", "point", "behind"]) assert.deepEqual(states.pick[key], before.pick[key]);
+        for (const key of ["body", "faceHighlight", "hover", "hiddenHit"]) {
+          await compareInspectionImage(real, reference + "." + key + ".png", captures[key], key);
+          assert.equal(states.pick[key].triangles, before.pick[key].triangles);
+        }
+        assert.equal(states.geometry, before.geometry);
+        for (const name of ["all", "hidden", "scattered", "selected", "restored"]) {
+          if (name === "all" || name === "restored") assert.equal(states[name].pixels, before[name].pixels, name + " image");
+          else await compareInspectionImage(real, reference + "." + name + ".png", captures[name], name);
+          assert.equal(states[name].triangles, before[name].triangles, name + " triangles");
+        }
+        assert(states.pick.body.draws <= states.all.draws + 1);
+        for (const key of ["hover", "faceHighlight"]) assert(states.pick[key].draws <= states.all.draws + 3);
+        assert.equal(states.all.draws, before.all.draws);
+        assert(states.hidden.draws <= states.all.draws && states.scattered.draws <= states.all.draws);
+        assert(states.selected.draws <= states.all.draws + 1);
+      }
+    }
+    let reloaded;
+    if (!process.argv.includes("--single-open")) {
+      await real.locator("#brandLink").click();
+      reloaded = await load(real, model);
+    }
+    const batch = await real.evaluate(async () => {
+      const { stage } = window.__mzViewer;
+      await stage.setDisplayStyle("solid");
+      await stage.captureNextFrame();
+      const batched = stage.graphicsFrame;
+      const active = stage.active;
+      const surfaces = (stage.viewport?.batches ?? stage.cadSurfaces)?.get(active);
+      if (surfaces) (stage.viewport?.batches ?? stage.cadSurfaces).delete(active);
+      await stage.captureNextFrame();
+      const original = stage.graphicsFrame;
+      if (surfaces) (stage.viewport?.batches ?? stage.cadSurfaces).set(active, surfaces);
+      return { original: original.drawCalls, batched: batched.drawCalls, triangles: batched.triangles };
+    });
+    console.log({ cold, reloaded, surfaceDraws: batch });
+  }
+  assert.deepEqual(errors, [], "no browser or network errors");
+} finally {
+  await browser.close();
+  if (fixtureDir) await rm(fixtureDir, { recursive: true, force: true });
+}

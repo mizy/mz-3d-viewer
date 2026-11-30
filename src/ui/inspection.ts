@@ -1,16 +1,17 @@
 import { convertLength, type MeasurementUnit, type Stage } from "../viewer/stage";
-import type { Object3D, Vector3 } from "three/webgpu";
-import type { SurfaceHit } from "../viewer/picking/surfaceHit";
-import { measurePoints, scaleForPixels } from "../viewer/inspection/measurement";
-import { createInspectionHover } from "./inspectionHover";
-import { bindCanvasClick } from "./canvasSelection";
+import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
+import { measurePoints, scaleForPixels, type SurfaceAnchor } from "../interaction/inspection/measurement";
+import { createInspectionHover } from "../interaction/picking/inspectionHover";
+import { bindInspectionInput, type InspectionTool } from "../interaction/inspection/inspectionInput";
+import type { createPressureLegend } from "./pressureLegend";
 
 /** @entry Wire canvas picking, measurement annotations and the orthographic scale. */
-export function createInspection(
-  stage: Stage, canvas: HTMLCanvasElement, readUnit: () => MeasurementUnit, onSelect: () => void
-): () => void {
+export function createInspection({ stage, canvas, readUnit, onSelect, pressure }: {
+  stage: Stage; canvas: HTMLCanvasElement; readUnit: () => MeasurementUnit;
+  onSelect: () => void; pressure: ReturnType<typeof createPressureLegend>;
+}): { render: () => void; syncModel: () => void } {
   const panel = document.getElementById("measurePanel")!;
-  const clearHover = createInspectionHover(stage, canvas, () => panel.hidden === true);
+  const clearHover = createInspectionHover(stage, canvas, () => panel.hidden && !pressure.probing());
   const button = document.getElementById("measureBtn") as HTMLButtonElement;
   const mode = document.getElementById("measureMode") as HTMLSelectElement;
   const snap = document.getElementById("measureSnap") as HTMLInputElement;
@@ -23,10 +24,11 @@ export function createInspection(
   const scale = document.getElementById("scaleBar")!;
   const scaleLabel = scale.querySelector("span")!;
   const format = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 5 });
-  const anchors: (SurfaceHit & { localPoint: Vector3 })[] = [];
+  const anchors: SurfaceAnchor[] = [];
   let modelId: string | null = null;
 
   function showMeasurement(open: boolean): void {
+    cancelPending();
     if (open) clearHover();
     panel.hidden = !open;
     button.setAttribute("aria-expanded", String(open));
@@ -64,7 +66,8 @@ export function createInspection(
       return;
     }
     reset.disabled = false;
-    const worldPoints = anchors.map(({ mesh, localPoint }) => mesh.localToWorld(localPoint.clone()));
+    const projected = anchors.map((anchor) => stage.locateAnchor(anchor));
+    const worldPoints = projected.flatMap(point => point ? [point.world] : []);
     const measurement = measurePoints(mode.value === "angle" ? "angle" : "distance", worldPoints);
     let result = "";
     if (measurement?.kind === "distance") result = lengthLabel(measurement.length);
@@ -74,15 +77,10 @@ export function createInspection(
     if (value.textContent !== result) value.textContent = result;
     prompt.textContent = result ? "清除后可以重新测量"
       : mode.value === "angle" && anchors.length === 2 ? "选择第三个点" : "选择第二个点";
-    const points = worldPoints.map((point, index) => {
-      for (let node: Object3D | null = anchors[index].mesh; node; node = node.parent) {
-        if (!node.visible) return null;
-      }
-      return stage.projectVisiblePoint(point);
-    });
-    overlay.toggleAttribute("hidden", points.some((point) => point === null));
+    const points = projected.map(point => point?.ndc);
+    overlay.toggleAttribute("hidden", points.some(point => !point));
     if (overlay.hasAttribute("hidden")) return;
-    const positions = points.map((point) => [(point!.x + 1) * canvas.clientWidth / 2, (1 - point!.y) * canvas.clientHeight / 2]);
+    const positions = points.map(point => [(point![0] + 1) * canvas.clientWidth / 2, (1 - point![1]) * canvas.clientHeight / 2]);
     line.setAttribute("points", positions.map((point) => point.join(",")).join(" "));
     markers.forEach((marker, index) => {
       const position = positions[index];
@@ -95,6 +93,7 @@ export function createInspection(
   }
 
   function clearMeasurement(): void {
+    cancelPending();
     anchors.length = 0;
     render();
   }
@@ -112,26 +111,31 @@ export function createInspection(
     if (event.key === "Escape" && !panel.hidden) showMeasurement(false);
   });
 
-  bindCanvasClick(canvas, selectAt);
+  function tool(): InspectionTool {
+    if (!panel.hidden) return mode.value === "angle" ? "angle" : "distance";
+    return pressure.probing() ? "pressure" : "select";
+  }
+  const cancelPending = bindInspectionInput<SurfaceHit>(canvas, {
+    activeId: () => stage.active?.id ?? null, tool, snap: () => snap.checked,
+    canPick: () => panel.hidden === true || anchors.length < (mode.value === "distance" ? 2 : 3),
+    pick: (x, y, options) => stage.pick(x, y, options),
+    accept: acceptHit
+  });
 
-  async function selectAt(event: PointerEvent): Promise<void> {
-    const activeId = stage.active?.id ?? null;
-    if (activeId === null) return;
-    const measuring = !panel.hidden;
-    if (measuring && anchors.length === (mode.value === "distance" ? 2 : 3)) return;
-    // The pick is asynchronous: the model can be closed or replaced while the GPU answers.
-    // Measuring needs the exact surface point; plain selection only needs the part.
-    const hit = await stage.pick(event.clientX, event.clientY, {
-      snap: measuring && snap.checked, exact: measuring, inspect: !measuring
-    });
-    if (stage.active?.id !== activeId) return;
-    if (measuring) {
+  function acceptHit(intent: InspectionTool, hit: SurfaceHit | null): void {
+    if (intent === "pressure") {
+      pressure.show(hit && { modelId: hit.modelId, partIndex: hit.partIndex,
+        triangleIndex: hit.triangleIndex, localPoint: hit.localPoint?.toArray() ?? null });
+      return;
+    }
+    if (intent !== "select") {
+      const activeId = stage.active?.id;
       const point = hit?.localPoint ?? null;
       if (hit === null || point === null || hit.modelId !== activeId) {
         prompt.textContent = "请在当前模型的可见表面取点";
         return;
       }
-      anchors.push({ ...hit, localPoint: point });
+      anchors.push({ modelId: hit.modelId, partIndex: hit.partIndex, localPoint: point.toArray() });
       render();
     } else {
       stage.selectHit(hit);
@@ -140,17 +144,19 @@ export function createInspection(
   }
   canvas.addEventListener("dblclick", () => {
     const selected = stage.active?.selectedPart;
-    if (panel.hidden && selected != null) stage.fitToPart(selected);
+    if (tool() === "select" && selected != null) stage.fitToPart(selected);
   });
-  stage.onRender = render;
-  return () => {
+  function syncModel(): void {
     const active = stage.active;
     button.disabled = active === null;
     if (active === null && !panel.hidden) showMeasurement(false);
     if ((active?.id ?? null) !== modelId) {
+      cancelPending();
       modelId = active?.id ?? null;
       anchors.length = 0;
     }
     render();
-  };
+  }
+
+  return { render, syncModel };
 }
