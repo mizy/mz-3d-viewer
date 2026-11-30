@@ -137,7 +137,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
       const params = format === "brep" ? CAD_QUALITY_PRESETS[quality] :
         { ...CAD_QUALITY_PRESETS[quality], linearUnit: "millimeter" };
       const streamParts = !!onParts && forViewer && format === "step" && file.size >= 64 * 1024 * 1024;
-      worker.postMessage({ file, format, params, forViewer, streamParts });
+      worker.postMessage({ file, format, params, forViewer, streamParts, cacheRevision: import.meta.env.MZ_CAD_REVISION });
     } catch (error) {
       finish(() => reject(error));
     }

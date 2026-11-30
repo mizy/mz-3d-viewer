@@ -2,8 +2,8 @@ import type { SurfacePart, CadBatchBuffers } from "../arrays/surface";
 
 export type CadBuffers = Readonly<{ meshes: SurfacePart[]; batches: CadBatchBuffers[]; logs: string[] }>;
 
-// Only the app opts into sharing these immutable buffers. Parsed scene objects are rebuilt
-// on every hit. This single entry remains in tab memory and never persists to disk.
+// This fast entry holds immutable buffers for the current tab. The STEP worker owns the
+// independent OPFS entry and checks it only after the tab misses.
 const SESSION_CACHE_LIMIT = 96 * 1024 * 1024;
 let recentStep: { key: string; buffers: CadBuffers } | null = null;
 

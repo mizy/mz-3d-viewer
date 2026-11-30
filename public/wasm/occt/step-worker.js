@@ -22,9 +22,12 @@
 /* global occtimportjs */
 
 let enginePromise = null;
+let diskCache = null;
+const reportedLogs = [];
 let continueAfterCacheMiss = null;
 
 function post(message, transfer) {
+  if (message.type === "log") reportedLogs.push(message.text);
   if (transfer === undefined) {
     self.postMessage(message);
     return;
@@ -91,6 +94,7 @@ function loadEngine() {
   importScripts("occt-import-js.js");
   const logs = [];
   const options = {
+    mainScriptUrlOrBlob: new URL("occt-import-js.js", self.location.href).href,
     locateFile: (fileName) => new URL(fileName, self.location.href).href,
     print: () => {},
     printErr: (text) => {
@@ -122,7 +126,21 @@ self.onmessage = async (event) => {
   try {
     if (forViewer && format === "step" && file?.size >= 16 * 1024 * 1024 && self.crypto?.subtle) {
       const bytes = await fileBytes;
-      await checkSessionCache(bytes);
+      const fingerprint = await checkSessionCache(bytes);
+      if (fingerprint && event.data.cacheRevision) {
+        try {
+          importScripts("cad-disk-cache.js");
+          const key = JSON.stringify([1, event.data.cacheRevision, fingerprint, params, !!streamParts]);
+          diskCache = await self.openCadDiskCache(key);
+          const cached = await diskCache.restore();
+          if (cached) {
+            progress("read", 1, "从磁盘缓存恢复网格");
+            for (const text of cached.logs) post({ type: "log", text });
+            for (const message of cached.messages) publishMeshes(message);
+            return;
+          }
+        } catch { /* Missing storage or an invalid entry is a regular cache miss. */ }
+      }
     }
     const [data, loaded] = await Promise.all([fileBytes, loadEngine()]);
     buffer = data;
@@ -144,6 +162,7 @@ self.onmessage = async (event) => {
         else progress("tessellate", null, "OpenCascade 生成三角网格");
       });
       if (result.success) stream?.flush();
+      if (Number.isFinite(result.meshingMs)) post({ type: "timings", meshingMs: result.meshingMs, heapBytes: result.heapBytes, meshThreadCount: result.meshThreadCount });
     } else {
       progress("tessellate", null, "OpenCascade 解析和细分");
       result = engine.ReadFile(format, bytes, params);
@@ -158,12 +177,15 @@ self.onmessage = async (event) => {
     return;
   }
 
-  for (const text of logs.splice(0, logs.length)) {
+  for (const text of logs) {
     post({ type: "log", text });
   }
 
   try {
-    sendMeshes(result.meshes, forViewer);
+    const final = prepareMeshes(result.meshes, forViewer, "done");
+    remember(final);
+    try { await diskCache?.commit(reportedLogs); } catch { /* Quota and write failures do not affect the import. */ }
+    publishMeshes(final);
   } catch (error) {
     post({ type: "error", error: "CAD 网格整理失败：" + describe(error) });
   }
@@ -182,6 +204,7 @@ async function checkSessionCache(bytes) {
     continueAfterCacheMiss = resolve;
     post({ type: "fingerprint", fingerprint });
   });
+  return fingerprint;
 }
 
 // Each batch is transferred once. The first drawable batch can reach WebGPU
@@ -192,7 +215,9 @@ function createMeshStream() {
   let sent = 0;
   function flush() {
     if (!pending.length) return;
-    sendMeshes(pending, true, "chunk");
+    const chunk = prepareMeshes(pending, true, "chunk");
+    remember(chunk);
+    publishMeshes(chunk);
     sent += indices;
     pending = [];
     indices = 0;
@@ -208,7 +233,7 @@ function createMeshStream() {
   };
 }
 
-function sendMeshes(rawMeshes, forViewer, type = "done") {
+function prepareMeshes(rawMeshes, forViewer, type = "done") {
   const meshes = [];
   const total = rawMeshes.length;
   let processed = 0;
@@ -254,6 +279,15 @@ function sendMeshes(rawMeshes, forViewer, type = "done") {
       post({ type: "log", text: "使用逐部件渲染：" + describe(error) });
     }
   }
+  return { type, meshes, batches };
+}
+
+function remember(message) {
+  try { diskCache?.append(message); } catch { diskCache?.abandon(); }
+}
+
+function publishMeshes(message) {
+  const { meshes, batches } = message;
   const transfer = new Set();
   for (const { position, normal, index, faceRanges } of meshes) {
     transfer.add(position.buffer);
@@ -262,7 +296,7 @@ function sendMeshes(rawMeshes, forViewer, type = "done") {
     if (index !== null) transfer.add(index.buffer);
   }
   for (const { index } of batches) transfer.add(index.buffer);
-  post({ type, meshes, batches }, [...transfer]);
+  post(message, [...transfer]);
 }
 
 function legacyFaceRanges(faces) {

@@ -1,16 +1,39 @@
 # mz-3d-viewer
 
-WebGPU PWA for looking at 3D models: **STL, OBJ, glTF/GLB, 3MF, STEP/IGES/BREP**.
+Open local CAD assemblies, mesh files and surface-pressure results in a WebGPU viewer. The app runs entirely in the browser and can be installed for offline use. [Open the viewer](https://mizy.github.io/mz-3d-viewer/)
 
-Online: <https://mizy.github.io/mz-3d-viewer/>
+## Start here
 
-Everything runs in the browser. Model files are never uploaded — there is no backend at all,
-just static files, which is also what makes the offline install work.
+| I want to… | Start with | Expected result |
+| --- | --- | --- |
+| View a model | Open or drop STL, OBJ, glTF/GLB, 3MF, STEP, IGES or BREP files. Drop companion textures, MTL or BIN files together. | A pickable model with units and a parts panel. [Viewer controls](#viewer-controls) |
+| Read arrays or sample a pressure field | Use `readSurfaceData(file)` from the browser SDK's `./data` entry. | A CPU dataset usable without Three or WebGPU. [Pressure example](#cpu-data-rendering-and-interaction) |
+| Embed the viewer | Call `createModelViewer(canvas)`, then `viewer.load(files)`. | A WebGPU viewport owned by your app. [Package setup](#use-it-as-a-package) |
+| Change or test the code | Start at `src/main.ts` for the app and `src/lib/` for the SDK. | Find the owning module and its acceptance check. [Architecture](https://github.com/mizy/mz-3d-viewer/blob/main/docs/architecture.md) · [Repository instructions](https://github.com/mizy/mz-3d-viewer/blob/main/AGENTS.md) |
+| Check a browser-specific feature | Look up its implementation, fallback and acceptance test. | [Web platform support](https://github.com/mizy/mz-3d-viewer/blob/main/docs/architecture.md#web-platform-support) |
+
+### Agent skill
+
+The repository and SDK tarball both include the [`mz-3d-viewer` skill](.agents/skills/mz-3d-viewer/SKILL.md). The web app also advertises the same Markdown through its HTML `link[rel="help"][type="text/markdown"]`. From a checkout, invoke `$mz-3d-viewer` in a skill-aware agent. For example, ask “Use $mz-3d-viewer to read the bundled pressure plate at the centre and report the value and unit.”
+
+To use a skill-bearing SDK release in another project, run the following from that project after [installing the package](#use-it-as-a-package). Refresh the copy when upgrading the SDK.
+
+```sh
+mkdir -p .agents/skills
+cp -R node_modules/@mizy/mz-3d-viewer/.agents/skills/mz-3d-viewer .agents/skills/
+```
+
+When `document.modelContext.registerTool` is available, the app also registers two read-only WebMCP tools.
+`mz_model_info({ offset: 0 })` returns the active model ID, units, pressure range and a page of parts.
+Pass that ID to `mz_probe_pressure({ modelId, part: 0, triangle: 0, point: [0, 0, 0] })` for the sample plate.
+Coordinates are part-local and must lie on the specified source triangle. Agents using other browsers can use the same CPU SDK and skill.
 
 ## Run it
 
+The repository CI uses Node 24 and pnpm 12.18.0. For local browser checks, use Chrome with an available WebGPU adapter.
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev              # http://localhost:8899
 pnpm storybook        # Storybook at http://localhost:6006 (rendering + package API stories)
 pnpm build:storybook  # static Storybook into storybook-static/
@@ -21,16 +44,17 @@ pnpm build:pkg        # library build: dist-lib/ (ESM + .d.ts + occt/ assets)
 pnpm verify:package   # drives dist-lib through STEP / 3MF / STL in real Chrome
 pnpm verify           # built-site acceptance run in real Chrome
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
-pnpm verify:inspection # canvas picking, measurement, scale and clipping
+pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
 pnpm verify:performance # dynamic graphics profiles, named views and WebGPU draw comparison
 pnpm verify:large-step  # STEP batching, picking and same-tab reopen performance
+pnpm verify:pressure    # pressure colors and probe readings against a running app
 pnpm verify:launch    # OS file-handle launches and failure handling against a running site
 pnpm samples:3mf      # regenerate the committed 3MF samples (millimetre + inch)
 pnpm typecheck
 ```
 
-`pnpm verify` needs a Chrome with WebGPU (macOS/Windows Chrome 113+). It serves the build at a
+`pnpm verify` starts its own server for the built site. It serves the build at a
 sub-path (`/mz-3d-viewer/`) so the GitHub Pages layout is what gets tested. Flags: `--headless`,
 `--base=/`.
 
@@ -70,10 +94,7 @@ OpenCascade assets live. `createModelViewer` rejects with `WebGPUUnavailableErro
 cannot start. The parsing APIs do not initialize a renderer.
 
 ```ts
-import { configureCadAssets, createModelViewer } from "@mizy/mz-3d-viewer";
-
-// Optional: the default is the occt/ directory shipped next to the package entry.
-configureCadAssets({ baseUrl: "/static/mz-occt/" });
+import { createModelViewer } from "@mizy/mz-3d-viewer";
 
 const viewer = await createModelViewer(canvas, { quality: "standard", edges: true });
 await viewer.load(fileInput.files[0]);   // STEP / IGES / BREP / 3MF / STL / OBJ / glTF
@@ -93,7 +114,7 @@ scene.add(root);
   in its own thread, and its three.js license ships in `dist-lib/LICENSE.three.txt`.
 - The OpenCascade worker and Wasm ship in the tarball under
   `occt/`. If your bundler does not serve package assets, copy that directory into your static root
-  and point `configureCadAssets` at it.
+  and call `configureCadAssets({ baseUrl: "/static/mz-occt/" })` with its public URL before the first CAD read.
 - Exports: `parseModel`, `parseFiles`, `detectFormat`, `ACCEPTED_EXTENSIONS`, `CAD_QUALITY_PRESETS`,
   `configureCadAssets`, `createModelViewer`, plus the `ParsedModel`, `ProgressReporter`,
   `DisplayStyle` and `CadQuality` types.
@@ -165,7 +186,7 @@ the dock and the body to prove the browser default is cancelled everywhere.
 ## Architecture
 
 The six domains use three levels of ownership: domain, responsibility, implementation.
-The [architecture tree](docs/architecture.md) maps the running code to each level and lists the
+The [architecture tree](https://github.com/mizy/mz-3d-viewer/blob/main/docs/architecture.md) maps the running code to each level and lists the
 allowed dependency directions. Run `pnpm verify:architecture` to check the layout and imports.
 `pnpm typecheck` also runs this check.
 
@@ -220,12 +241,25 @@ The viewport follows the interactive detail controls documented by [SOLIDWORKS L
 
 ## CPU data, rendering and interaction
 
+Call this browser function with the local [pressure plate](https://github.com/mizy/mz-3d-viewer/blob/main/samples/pressure/plate.vtp) selected in a file input. With this fixture the result is `{ parts: 1, pressure: 100, unit: "Pa" }`.
+
+```ts
+import { probePressure, readSurfaceData } from "@mizy/mz-3d-viewer/data";
+
+export async function readPlateCentre(file: File) {
+  const dataset = await readSurfaceData(file);
+  const part = dataset.parts[0];
+  const pressure = probePressure(part, 0, [0, 0, 0]);
+  return { parts: dataset.parts.length, pressure, unit: part.pressure?.unit };
+}
+```
+
 The `./data` package entry exports `readSurfaceData(file)` for ASCII/binary STL, STEP, IGES, BREP and triangular pressure
 VTP. It returns part-local positions, triangle indices, CAD face ranges, units, fields and warnings as
 plain values and typed arrays. It can run in a browser with no WebGPU adapter or Three import map.
 Treat returned arrays as read-only. A part is identified by its index within the dataset; appending a
 CAD batch preserves earlier part IDs. The GPU scene borrows the STL and CAD buffers. Scene disposal releases
-GPU resources separately from the bounded same-tab CPU cache.
+GPU resources separately from the bounded same-tab CPU cache. Where the device supports `primitive-index`, the pick pass reads the source triangle on the original indexed surface. Other devices use the existing detail pass.
 
 `src/data` owns the surface catalog, model IDs, field buffers, CAD cache and face lookup.
 `src/renderer` adapts datasets to Three, draws frames and supplies the GPU hit/depth service.
@@ -235,6 +269,11 @@ The OBJ/glTF/3MF import adapters still use their Three codecs for hierarchy, tex
 They expose a CPU catalog of pickable part surfaces alongside the SDK's render tree.
 
 ## Pressure contours and probes
+
+**Save screenshot** in Scene Settings exports the full-resolution pressure image with its range,
+unit and current probe reading. Supported browsers draw the label with HTML-in-Canvas. Other
+browsers draw the same information in Canvas 2D. The embedded SDK's `stage.captureNextFrame()`
+continues to return the raw viewport for custom layouts.
 
 Open a local `.vtp`, or use **查看压力场示例** on the landing screen. The legend shows the dataset range,
 association and unit. **点选读数** probes the visible triangle. Point data uses barycentric interpolation
@@ -247,7 +286,7 @@ the reader uses PointData. Pieces must agree on association and units and share 
 An optional `Units` or `units` attribute labels the field; absent units appear as **文件单位**.
 Pressure values are read as Float64, display positions as Float32. A scene with a visible pressure
 map uses untonemapped output so captured colors agree with the legend. Binary/appended arrays, strips, volume cells
-and field time series are outside this importer. The [pressure plate](samples/pressure/plate.vtp)
+and field time series are outside this importer. The [pressure plate](https://github.com/mizy/mz-3d-viewer/blob/main/samples/pressure/plate.vtp)
 is a synthetic 0–200 Pa interpolation example.
 
 `pnpm verify:pressure --url=http://127.0.0.1:8901/ --offline` exercises visible colors and numerical
@@ -272,8 +311,11 @@ readouts, constant and negative pressure, and invalid inputs after clearing the 
   members share one draw range. When visibility has gaps, only that batch rewrites its display index.
   Highlighted members retain their original materials and face groups while their neighbors stay batched.
   Picking and measurements use the original part geometry.
-- The latest successful STEP of at least 16 MiB can reopen from the current tab's memory. The cache
-  matches the full file content and CAD precision, caps packed buffers at 96 MiB and ends with the tab.
+- The app checks tab memory first for STEP files of at least 16 MiB. Where OPFS is writable, its
+  Worker also keeps one completed mesh result per viewer scope on disk (96 MiB limit). The disk key
+  includes file content, precision, engine and cache format. A fresh tab can reselect the original
+  file offline. An aborted replacement retains the previous entry. Missing, corrupt, evicted or
+  over-quota entries fall back to local conversion. Clearing the site's storage removes this cache.
 
 Run `pnpm verify:large-step --model=/path/to/assembly.step` against a running app for time to first
 drawable frame, first complete frame, ready edges, reopen time and WebGPU draw counts. Add
@@ -282,6 +324,9 @@ The built-in fixture also compares
 batched and individual surfaces pixel-for-pixel and checks face selection and part visibility.
 Add `--offline --model-only --single-open` and use a served production build to verify that the
 same file parses after the HTTP cache has been cleared and networking disabled.
+Add `--disk-reopen` to close that tab and verify OPFS restoration in a fresh one. With the built-in
+fixture this also tests corruption and interrupted writes. `--measure-picks` reports first exact reads
+on distinct visible parts and their expanded position bytes. Use `--legacy-picks` for the comparison.
 For the 93 MiB regression, add `--member-states --save-states=/tmp/before.json` on the baseline,
 then `--member-states --compare-states=/tmp/before.json` on the candidate. Keep the adjacent PNGs
 with the JSON. The comparison checks geometry bytes, exact picks, hidden members, highlight images
@@ -296,6 +341,26 @@ Flex 2.6.4. Set `OCCT_FLEX` to an existing upstream binary to reuse it.
 For a byte-for-byte comparison with an earlier viewer build, save its `occt-import-js.js` and
 `occt-import-js.wasm` in one directory and run
 `node --expose-gc scripts/occt/verify.mjs --reference-engine=/path/to/baseline /path/to/assembly.step`.
+
+### Compare threaded OCCT on the same file
+
+The experimental build times the call to OCCT's native mesher and reports the allocated Wasm heap.
+Use Emscripten 4.0.13 for this experiment. The production single-thread build still uses 3.1.69.
+
+```sh
+bash scripts/occt/build.sh /tmp/mz-occt-threads --threads
+pnpm build
+node scripts/serve-dist.mjs / 18965 --thread-engine=/tmp/mz-occt-threads
+```
+
+In another terminal, set `STEP_FILE` to the original assembly and run both modes. This loopback
+server supplies COOP/COEP and the same threaded binary for both runs. The benchmark bypasses
+the disk cache and changes only the OCCT parallel meshing option.
+
+```sh
+pnpm verify:large-step --url=http://127.0.0.1:18965/ --model="$STEP_FILE" --model-only --single-open --check-stream --member-states --mesh-threads=1 --save-states=/tmp/mz-serial.json
+pnpm verify:large-step --url=http://127.0.0.1:18965/ --model="$STEP_FILE" --model-only --single-open --check-stream --member-states --mesh-threads=4 --compare-states=/tmp/mz-serial.json
+```
 
 ## Known limits
 

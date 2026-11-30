@@ -29,7 +29,7 @@ function manifestIn(cwd, tarball) {
 function packRelease(cwd, directory, { commit, version }, registry) {
   const staging = path.join(directory, "source");
   mkdirSync(staging);
-  for (const entry of ["LICENSE", "README.md", "dist-lib"]) {
+  for (const entry of ["LICENSE", "README.md", "dist-lib", ".agents/skills/mz-3d-viewer"]) {
     cpSync(path.join(cwd, entry), path.join(staging, entry), { recursive: true });
   }
 
@@ -52,6 +52,7 @@ function packRelease(cwd, directory, { commit, version }, registry) {
   for (const file of [
     "LICENSE",
     "README.md",
+    ".agents/skills/mz-3d-viewer/SKILL.md",
     "dist-lib/LICENSE.three.txt",
     "dist-lib/index.js",
     "dist-lib/types/lib/index.d.ts",

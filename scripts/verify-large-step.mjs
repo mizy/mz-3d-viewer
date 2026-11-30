@@ -8,27 +8,44 @@ import { chromium } from "playwright";
 const arg = (name) => process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
 const url = arg("url") ?? "http://localhost:8899/";
 const offline = process.argv.includes("--offline");
+if (arg("mesh-threads") && !["1", "4"].includes(arg("mesh-threads"))) throw Error("Use --mesh-threads=1 or 4");
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const errors = [];
 let fixtureDir;
 
-async function openPage() {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
+async function openPage(context) {
+  context ??= await browser.newContext({ viewport: { width: 1440, height: 900 },
     serviceWorkers: offline ? "allow" : "block", reducedMotion: "reduce" });
+  const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("response", (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
-  await page.addInitScript(() => {
+  await page.addInitScript(threads => {
     window.cadMessages = [];
     window.Worker = class extends Worker {
+      postMessage(message, ...args) {
+        if (threads && message.format === "step" && message.params) {
+          message.params.parallelMeshing = threads === "4";
+          message.cacheRevision = null;
+        }
+        super.postMessage(message, ...args);
+      }
       constructor(url, options) {
         super(url, options);
         if (String(url).includes("step-worker.js")) this.addEventListener("message", ({ data }) => {
+          if (data.type === "timings") window.cadMessages.push(data);
           if (["progress", "chunk", "done", "fingerprint"].includes(data.type)) {
-            window.cadMessages.push({ type: data.type, stage: data.stage, time: performance.now() });
+            window.cadMessages.push({ type: data.type, stage: data.stage, label: data.label, time: performance.now() });
           }
         });
       }
+    };
+  }, arg("mesh-threads"));
+  if (process.argv.includes("--legacy-picks")) await page.addInitScript(() => {
+    const request = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = function(options) {
+      if (options?.requiredFeatures?.includes("primitive-index")) return Promise.reject(Error("optional feature unavailable"));
+      return request.call(this, options);
     };
   });
   await page.goto(url);
@@ -110,11 +127,14 @@ async function load(page, file, waitForEdges = false, inspectStream = false) {
   const begin = messages.find(({ stage }) => stage === "transfer")?.time;
   const mesh = messages.find(({ stage }) => stage === "tessellate")?.time;
   const done = messages.find(({ type }) => type === "done")?.time;
-  return { openMs: first.ms, initialParts: first.parts, initialTriangles: first.triangles, completeMs: full.ms,
+  const profile = messages.find(message => message.type === "timings");
+  if (arg("mesh-threads") && mesh !== undefined) assert(profile && Number.isFinite(profile.heapBytes), "instrumented pthread engine required");
+  if (arg("mesh-threads") && mesh !== undefined) assert.equal(profile.meshThreadCount, Number(arg("mesh-threads")));
+  return { meshThreadCount: profile?.meshThreadCount, nativeMeshingMs: profile?.meshingMs, wasmHeapBytes: profile?.heapBytes, openMs: first.ms, initialParts: first.parts, initialTriangles: first.triangles, completeMs: full.ms,
     edgeReadyMs: waitForEdges ? elapsed : undefined,
     convertMs: begin !== undefined && mesh !== undefined ? Math.round(mesh - begin) : undefined,
     meshMs: done !== undefined && mesh !== undefined ? Math.round(done - mesh) : undefined,
-    parsed: done !== undefined, chunks: messages.filter(({ type }) => type === "chunk").length,
+    parsed: mesh !== undefined, disk: messages.some(({ label }) => label === "从磁盘缓存恢复网格"), chunks: messages.filter(({ type }) => type === "chunk").length,
     parts: full.parts, triangles: full.triangles, draws: full.draws };
 }
 
@@ -242,15 +262,83 @@ async function verifyBatches(page) {
     const hidden = await stage.pick(x, y, { inspect: true });
     stage.showAllParts();
     stage.selectPart(null);
-    return { batched, original, samePixels: image === reference && clipped === clippedReference && clipped !== image, face: hit?.face?.count,
+    return { native: stage.picker.scene.nativeTriangles, batched, original, samePixels: image === reference && clipped === clippedReference && clipped !== image, face: hit?.face?.count,
       part: hit?.partIndex, expanded: (stage.picker?.scene ?? stage.pickScene).triangleGeometry.size,
       details: (stage.picker?.scene ?? stage.pickScene).detailGeometry.size, selected, hidden: hidden === null,
       visible: model.parts.every(({ mesh }) => mesh.visible) };
   });
 }
 
+async function checkDiskRecovery(context, file) {
+  let page = await openPage(context);
+  async function replaceCache(abort) {
+    await page.evaluate(async abort => {
+      const scope = encodeURIComponent(new URL("wasm/occt/", location.href).pathname);
+      const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("mz-step-" + scope);
+      const handle = await directory.getFileHandle("latest.bin");
+      const original = await handle.getFile();
+      if (!original.size) throw Error("missing committed disk cache");
+      const stream = await handle.createWritable({ keepExistingData: !abort });
+      if (abort) {
+        await stream.write(new Uint8Array(64));
+        await stream.abort();
+      } else {
+        const last = new Uint8Array(await original.slice(-1).arrayBuffer());
+        last[0] ^= 1;
+        await stream.write({ type: "write", position: original.size - 1, data: last });
+        await stream.close();
+      }
+    }, abort);
+  }
+  await replaceCache(true);
+  const intact = await load(page, file);
+  assert(intact.disk && !intact.parsed, "interrupted replacement preserves the last entry");
+  await replaceCache(false);
+  await page.close();
+  page = await openPage(context);
+  const recovered = await load(page, file);
+  assert(recovered.parsed && !recovered.disk && recovered.parts === intact.parts, "damaged cache falls back to OCCT");
+  await page.close();
+  console.log("✓ interrupted and corrupt OPFS cache recovery");
+}
+
+// Time the first exact read on each distinct visible part after the object-ID pass is warm.
+async function measurePickCost(page) {
+  return page.evaluate(async () => {
+    const stage = window.__mzViewer.stage;
+    await stage.setDisplayStyle("solid");
+    stage.setProjection("perspective");
+    stage.setController("orbit");
+    stage.setStandardView("iso", false);
+    await stage.captureNextFrame();
+    const rect = stage.renderer.domElement.getBoundingClientRect(), hits = new Map();
+    for (let row = 1; row < 12; row++) for (let col = 1; col < 12; col++) {
+      const x = rect.x + col * rect.width / 12, y = rect.y + row * rect.height / 12;
+      const hit = await stage.pick(x, y);
+      if (hit && !hits.has(hit.partIndex)) hits.set(hit.partIndex, [x, y]);
+    }
+    const samples = [];
+    for (const [id, [x, y]] of hits) {
+      const start = performance.now();
+      const hit = await stage.pick(x, y, { exact: true, triangle: true });
+      if (!hit?.face || hit.partIndex !== id) throw Error("precision pick changed");
+      samples.push(performance.now() - start);
+    }
+    if (!samples.length) throw Error("no parts picked");
+    const scene = stage.picker.scene;
+    const bytes = [...scene.detailGeometry.values(), ...scene.triangleGeometry.values()].reduce(
+      (total, geometry) => total + geometry.getAttribute("position").array.byteLength, 0);
+    samples.sort((a, b) => a - b);
+    return { native: scene.nativeTriangles === true, distinctParts: samples.length, expandedPositionBytes: bytes,
+      medianExactMs: samples[Math.floor(samples.length / 2)], maxExactMs: samples.at(-1) };
+  });
+}
+
 // Measure full batches in a fixed view and compare the submitted indices with the original per-part mesh.
 async function measureMemberStates(page) {
+  // File-open finalization can still update appearance and framing after the first complete render.
+  await page.waitForFunction(() => document.querySelector("#progressWrap").hidden &&
+    !window.__mzViewer.stage.active.loading && !window.__mzViewer.stage.isNavigationReduced);
   return page.evaluate(async () => {
     const { stage } = window.__mzViewer;
     const model = stage.active;
@@ -270,6 +358,8 @@ async function measureMemberStates(page) {
       offset += block.byteLength + 4;
     }
     await stage.setDisplayStyle("solid");
+    stage.setProjection("perspective");
+    stage.setController("orbit");
     stage.setStandardView("iso", false);
     const captures = {};
     function verifySubmittedIndices() {
@@ -404,13 +494,14 @@ try {
     assert(result.samePixels, "batching preserves the captured opaque surfaces");
     assert(result.batched.drawCalls < result.original.drawCalls / 5);
     assert.equal(result.batched.triangles, result.original.triangles);
-    assert(result.face > 0 && result.part === 0 && result.expanded === 0 && result.details === 1);
+    assert(result.face > 0 && result.part === 0 && result.expanded === 0 && result.details === (result.native ? 0 : 1));
     assert(result.selected > result.batched.drawCalls && result.selected < result.original.drawCalls);
     assert(result.hidden && result.visible);
     await page.locator("#brandLink").click();
     const warm = await load(page, file);
     assert(!warm.parsed && warm.parts === first.parts && warm.triangles === first.triangles, "reopen skips the CAD engine");
     console.log(`✓ 96-part STEP: ${result.original.drawCalls} → ${result.batched.drawCalls} draws, identical PNG, exact face and visibility`);
+    if (process.argv.includes("--disk-reopen")) await checkDiskRecovery(page.context(), file);
     console.log(`✓ session cache: ${first.openMs} ms first open, ${warm.openMs} ms reopen`);
     await page.locator("#brandLink").click();
     await page.locator("#cadQualitySelect").evaluate((select) => {
@@ -422,9 +513,11 @@ try {
   }
   const model = arg("model");
   if (model) {
-    const real = await openPage();
+    let real = await openPage();
+    let coldStates;
     if (process.argv.includes("--cancel-stream")) await cancelDuringStream(real, model);
     const cold = await load(real, model, true, process.argv.includes("--check-stream"));
+    if (arg("mesh-threads")) console.log("Isolated meshing", arg("mesh-threads"), JSON.stringify(cold));
     if (process.argv.includes("--check-stream")) {
       assert(cold.initialParts < cold.parts && cold.initialTriangles > 0 && cold.openMs < cold.completeMs);
       console.log("✓ drawable partial frame and exact face selection survive completion");
@@ -442,9 +535,11 @@ try {
     });
     if (shared !== null) assert(shared, "the rendered CAD parts borrow the canonical CPU arrays");
     if (offline) assert(cold.parsed && cold.triangles > 0, "the real STEP parsed from the cached engine while offline");
+    if (process.argv.includes("--measure-picks")) console.log("Exact picks", await measurePickCost(real));
     if (process.argv.includes("--member-states")) {
       const states = await measureMemberStates(real);
       const { captures, ...metrics } = states;
+      coldStates = metrics;
       console.log("Member states", JSON.stringify(metrics));
       if (arg("save-states")) {
         await writeFile(arg("save-states"), JSON.stringify(metrics, null, 2));
@@ -481,6 +576,27 @@ try {
       await real.locator("#brandLink").click();
       reloaded = await load(real, model);
     }
+    let fromDisk;
+    if (process.argv.includes("--disk-reopen")) {
+      const context = real.context();
+      await real.close();
+      real = await openPage(context);
+      fromDisk = await load(real, model, true);
+      fromDisk.cacheBytes = await real.evaluate(async () => {
+        const scope = encodeURIComponent(new URL("wasm/occt/", location.href).pathname);
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("mz-step-" + scope);
+        return (await (await dir.getFileHandle("latest.bin")).getFile()).size;
+      });
+      assert(fromDisk.cacheBytes > 0 && fromDisk.cacheBytes <= 96 * 1024 * 1024);
+      assert(fromDisk.disk && !fromDisk.parsed && fromDisk.parts === cold.parts && fromDisk.triangles === cold.triangles,
+        "fresh tab restores the complete STEP without starting OCCT");
+      if (coldStates) {
+        const reopened = await measureMemberStates(real);
+        assert.deepEqual(reopened.geometry, coldStates.geometry);
+        for (const key of ["part", "face", "triangle", "point", "behind"]) assert.deepEqual(reopened.pick[key], coldStates.pick[key]);
+        assert.equal(reopened.all.pixels, coldStates.all.pixels);
+      }
+    }
     const batch = await real.evaluate(async () => {
       const { stage } = window.__mzViewer;
       await stage.setDisplayStyle("solid");
@@ -494,7 +610,7 @@ try {
       if (surfaces) (stage.viewport?.batches ?? stage.cadSurfaces).set(active, surfaces);
       return { original: original.drawCalls, batched: batched.drawCalls, triangles: batched.triangles };
     });
-    console.log({ cold, reloaded, surfaceDraws: batch });
+    console.log({ cold, reloaded, fromDisk, surfaceDraws: batch });
   }
   assert.deepEqual(errors, [], "no browser or network errors");
 } finally {

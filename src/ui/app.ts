@@ -1,3 +1,5 @@
+import { capturePressureFrame } from "./pressureCapture";
+import { registerModelTools } from "./modelTools";
 import { readPreference, storePreference } from "../pwa/preferences/viewPreferences";
 import type { Stage, DisplayStyle, MeasurementUnit, SectionAxis, ControllerKind, Projection } from "../viewer/stage";
 import { CONTROLLER_LABEL, isControllerKind } from "../interaction/navigation/controller";
@@ -132,6 +134,12 @@ export function createApp(stage: Stage): AppHandle {
     const data = stage.activeData;
     return model?.root.visible && model.appearance.preset === "original" && data ? { id: model.id, data } : null;
   });
+  async function capture(): Promise<string> {
+    const frame = await stage.captureNextFrame();
+    const caption = pressure.caption();
+    return caption ? capturePressureFrame(frame, caption, canvas.clientWidth) : frame;
+  }
+  void registerModelTools(stage);
   const inspection = createInspection({ stage, canvas, pressure, readUnit: () => unit, onSelect: () => {
     renderModelList();
     renderStats();
@@ -671,7 +679,7 @@ export function createApp(stage: Stage): AppHandle {
   shotBtn.addEventListener("click", () => {
     void (async () => {
       try {
-        const dataUrl = await stage.captureNextFrame();
+        const dataUrl = await capture();
         const link = document.createElement("a");
         const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
         link.href = dataUrl;
@@ -848,7 +856,7 @@ export function createApp(stage: Stage): AppHandle {
   const hooks: ViewerTestHooks = {
     stage,
     backend: "webgpu",
-    capture: () => stage.captureNextFrame(),
+    capture,
     cadEngine: () => cadEngineState,
     setController: (kind) => applyController(kind, false),
     setProjection: applyProjection,

@@ -538,6 +538,15 @@ await boot(siteUrl, 20000).catch((error) => console.log(`   (离线重载警告:
 const offlineBadge = await page.textContent("#backendBadge").catch(() => "离线且外壳未缓存");
 check("清空 HTTP 缓存后断网重载仍能启动（外壳确实来自 SW）", offlineBadge === "WebGPU", String(offlineBadge));
 
+const sourceSkill = await readFile(path.join(root, ".agents/skills/mz-3d-viewer/SKILL.md"), "utf8");
+const offlineSkill = await page.evaluate(async () => {
+  const link = document.querySelector('link[rel="help"][type="text/markdown"]');
+  if (!link) return null;
+  const response = await fetch(link.href);
+  return response.ok ? response.text() : null;
+}).catch(() => null);
+check("断网读取页面声明的 Agent Skill", offlineSkill === sourceSkill, "与仓库 SKILL.md 内容比对");
+
 const offlineStl = await loadSample([sample.stl]).catch(() => null);
 check("断网打开 STL", offlineStl !== null && offlineStl.models.length === 1, offlineStl === null ? "失败" : `tri=${offlineStl.models[0].triangles}`);
 

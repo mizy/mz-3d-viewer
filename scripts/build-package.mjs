@@ -19,6 +19,7 @@ const occtSource = path.join(root, "public", "wasm", "occt");
 const OCCT_FILES = [
   "step-worker.js",
   "cad-batches.js",
+  "cad-disk-cache.js",
   "occt-import-js.js",
   "occt-import-js.wasm",
   "license.occt.txt",
@@ -47,7 +48,7 @@ for (const file of OCCT_FILES) {
   await cp(path.join(occtSource, file), path.join(occtOut, file));
 }
 await mkdir(path.join(occtOut, "source"), { recursive: true });
-for (const file of ["build.sh", "prepare.py", "viewer-export.hpp", "large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch"]) {
+for (const file of ["build.sh", "prepare.py", "prepare-threads.py", "viewer-export.hpp", "large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch"]) {
   await cp(path.join(root, "scripts", "occt", file), path.join(occtOut, "source", file));
 }
 

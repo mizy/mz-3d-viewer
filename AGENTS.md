@@ -1,5 +1,7 @@
 # MZ 3D Viewer development
 
+For SDK integration, local model inspection and regression commands, see the [viewer skill](.agents/skills/mz-3d-viewer/SKILL.md).
+
 - Start at `src/main.ts` and follow the feature entry point. Organize the six domains
   as domain / responsibility / implementation, following `docs/architecture.md`.
   Keep scene composition in `src/viewer/`, DOM wiring in `src/ui/`, and public SDK

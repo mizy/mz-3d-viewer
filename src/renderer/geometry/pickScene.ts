@@ -21,17 +21,32 @@ type PickEntry = {
   entity: PickEntity;
 };
 
+// The r187 WGSL builder exposes these generator hooks ahead of its TypeScript declarations.
+class PrimitiveIndexNode extends THREE.Node<"uint"> {
+  constructor() { super("uint"); }
+  override generate(builder: THREE.NodeBuilder): string {
+    const wgsl = builder as THREE.NodeBuilder & {
+      enableDirective(name: string): void;
+      getBuiltin(name: string, property: string, type: string): string;
+    };
+    wgsl.enableDirective("primitive_index");
+    return wgsl.getBuiltin("primitive_index", "pickPrimitive", "u32");
+  }
+}
+
 /** Keep the shader identical across parts. The ID is a per-object uniform. */
-function createPickMaterial(triangles: boolean): THREE.NodeMaterial {
+function createPickMaterial(triangles: boolean, native = false): THREE.NodeMaterial {
   const material = new THREE.NodeMaterial();
   material.side = THREE.DoubleSide;
   material.blending = THREE.NoBlending;
   material.toneMapped = false;
+  const triangle = native ? uint(new PrimitiveIndexNode()).add(reference("userData.firstTriangle", "uint", null))
+    : vertexIndex.div(uint(3));
   material.outputNode = vec4(
     reference("userData.pickId", "float", null),
     float(instanceIndex),
     positionView.z,
-    triangles ? float(vertexIndex.div(uint(3)).add(uint(1))) : float(0)
+    triangles ? float(triangle.add(uint(1))) : float(0)
   );
   return material;
 }
@@ -65,11 +80,12 @@ export class PickScene {
   private readonly triangleGeometry = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly detailGeometry = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly meshMaterial = createPickMaterial(false);
-  private readonly triangleMaterial = createPickMaterial(true);
+  private readonly triangleMaterial: THREE.NodeMaterial;
   private models: readonly PickableModel[] = [];
   private dirty = false;
 
-  constructor() {
+  constructor(readonly nativeTriangles: boolean) {
+    this.triangleMaterial = createPickMaterial(true, nativeTriangles);
     this.scene.add(this.clipping, this.edgeClipping);
     this.detailScene.add(this.detailClipping);
   }
@@ -108,10 +124,10 @@ export class PickScene {
         const { geometry } = mesh;
         // Keep the main ID pass indexed on large CAD imports. Expand only the hit part
         // if the caller actually asks for its face or a snapped vertex.
-        const withTriangles = geometry.index === null ||
+        const withTriangles = this.nativeTriangles || geometry.index === null ||
           (model.parts.length < 64 && geometry.index.count < 200_000 && cadFaceSpans(geometry) !== null);
         const proxy = existing.get(mesh)?.proxy ?? this.createProxy(
-          mesh, withTriangles ? this.triangles(mesh.geometry) : mesh.geometry,
+          mesh, withTriangles && !this.nativeTriangles ? this.triangles(geometry) : geometry,
           withTriangles ? this.triangleMaterial : this.meshMaterial
         );
         proxy.userData["pickId"] = id;
@@ -127,6 +143,7 @@ export class PickScene {
     for (const { proxy, entity: { mesh } } of this.entries.values()) {
       mesh.updateWorldMatrix(true, false);
       proxy.visible = isVisible(mesh);
+      if (this.nativeTriangles) proxy.userData["firstTriangle"] = Math.floor(mesh.geometry.drawRange.start / 3);
       this.syncProxy(proxy, mesh);
     }
     this.edgeClipping.visible = includeEdges;

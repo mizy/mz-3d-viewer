@@ -70,8 +70,9 @@
 │   └── cadEngineWarm.ts、service-worker.template.js：当前构建的应用外壳与引擎缓存
 ├── 本地偏好  preferences/
 │   └── viewPreferences.ts：相机、投影、画质和边线设置的持久化
-└── 大型结果缓存（规划）
-    └── 按数据集、变量和时间步读写本地结果块（OPFS / IndexedDB）
+└── 大型结果缓存
+    ├── public/wasm/occt/cad-disk-cache.js（经典 Worker 资源）：OPFS 原子替换单份完整 STEP 网格
+    └── 规划：按变量和时间步读写仿真结果块
 ```
 
 ## 运行时边界
@@ -80,6 +81,23 @@
 - **导入与数据**。`viewer/parseOne.ts` 连接解码器和渲染适配器。`viewer/importFile.ts` 逐批向场景发布部件，失败或取消时回滚。部署在 `public/wasm/occt/` 的经典 Worker 和 Wasm 是 CAD 转换的运行资源，由应用与 SDK 通过相同的资源 URL 契约加载。
 - **渲染与交互**。GPU ID 绘制和单像素回读属于渲染。点击、悬停、测量与探针通过端口消费命中。渲染和交互之间没有直接导入；视图操作内部可以使用 Three 相机和控制器。
 - **后处理**。VTP Worker 调用后处理模块生成展示数据。渲染器消费缓冲，探针按部件、三角形和局部坐标查询原始场值。CPU 数据管理和后处理独立于 Three。
-- **范围**。大 STEP 使用有上限的标签页内存缓存，应用与引擎使用版本化 Cache Storage，偏好使用 localStorage。体网格切面、等值面、流线与 OPFS 大型结果磁盘缓存是后续能力。
+- **范围**。大 STEP 依次查询标签页内存和有大小上限的 OPFS 缓存，应用与引擎使用版本化 Cache Storage，偏好使用 localStorage。体网格切面、等值面、流线与仿真时间序列缓存是后续能力。
 
 `pnpm verify:architecture` 检查上述三级布局、静态依赖和 Worker 入口。`pnpm verify:package` 验证没有 Three 导入映射和 WebGPU 时的 CPU 数据入口（含 STL）。实际模型验收见 [README](../README.md#large-step-files)。
+
+## Web platform support
+
+| 能力 | 接入位置和兼容路径 | 验证 |
+| --- | --- | --- |
+| **OPFS** | STEP Worker 在内存未命中后按内容 SHA-256、精度、引擎和格式版本查询。缓存保留共享缓冲布局、面区间和批次成员。完整条目通过校验后才发送给主线程，写入关闭时原子替换。 | `verify:large-step --offline --disk-reopen --member-states` 用同一文件核对跨标签页恢复、几何哈希和命中。小装配单独覆盖写入中断、缓存损坏和精度切换。[OPFS](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) |
+| **原生三角形编号** | `PickScene` 在支持的 WebGPU 设备上使用 `primitive_index`，按 draw range 起点映射回原始面。拾取代理按源部件绘制，实例编号独立。缺少能力时复用已有精细拾取。 | `verify:inspection` 和 `verify:pressure --fallback` 覆盖实例、剖切、面选择和压力采样。大装配支持 `--measure-picks`。[WGSL](https://www.w3.org/TR/WGSL/#builtin-values-primitive_index) |
+| **带标注的压力截图** | 应用截图从 `FrameLoop` 取得全分辨率底图，通过 `pressureCapture.ts` 在导出时合成色标和读数。支持时绘制 drawable HTML，其他环境使用 Canvas 2D。 | `verify:pressure` 检查 DPR 2、标签像素、读数更新和实际下载。可用 `--fallback` 强制兼容路径。[HTML-in-Canvas](https://developer.chrome.com/blog/html-in-canvas) |
+| **WebMCP** | `ui/modelTools.ts` 通过 `document.modelContext` 注册模型摘要与压力采样。读取数据层和原始压力，按模型 ID 校验采样目标，部件名称分页返回。 | `verify:pressure --webmcp --offline` 在启用接口的 Chrome 中实际发现、执行工具，并验证中心 100 Pa。[WebMCP](https://developer.chrome.com/docs/ai/webmcp/imperative-api) |
+
+### 93.24 MiB STEP 实测
+
+2026-11-30，在 Apple Metal、Chrome 158、相同 CAD 精度和固定视角下回归。原文件 SHA-256 以 `35b10ada0912` 开头。完整模型为 2,746 个部件、1,099,164 个三角形。
+
+- 最后一轮断网冷开首帧 20.14 秒，首批 18,100 个三角形，完整帧 25.62 秒。同页内存重开 139 毫秒。关页后在同一浏览器配置中新开标签页，OPFS 从 41.70 MiB 缓存恢复完整帧用时 298 毫秒。另一次包含取消回滚的运行中，跨页完整帧为 1.20 秒。两轮磁盘命中均跳过 OCCT。
+- 在实体 ID 缓冲预热后，对四个不同的可见部件分别做首次精确拾取。最后一组兼容路径与原生路径的中位耗时为 3.0 和 0.3 毫秒，对应的展开位置缓冲为 1,150,524 和 0 字节。样本只覆盖该视角。相同几何、部件和面 ID、三角形、三维命中点，以及显隐和高亮图像均通过对照。
+- 在隔离的本地测试源用同一份启用 pthread 的 OCCT 二进制切换内部网格器的并行选项，按 1、4、4、1 的次序冷开。单线程原生细分耗时 5.63 和 6.62 秒，四线程耗时 8.12 和 8.45 秒。四次 Wasm 堆均为 546.7 MiB。另一次在线程入口计数的复核确认确有 1 和 4 个线程分别参与面网格划分，耗时为 5.83 和 8.34 秒。相同精度下几何哈希一致。产品使用原单线程引擎，多线程构建及对照命令保留用于其他模型。[复现实验](../README.md#compare-threaded-occt-on-the-same-file)

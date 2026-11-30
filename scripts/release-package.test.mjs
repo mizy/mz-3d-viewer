@@ -121,10 +121,10 @@ test("publishes and tags, and recovers an interrupted release before publishing 
 
   const config = path.join(cwd, ".test-npmrc");
   writeFileSync(config, `//${new URL(registry).host}/:_authToken=test-only\n`);
-  const manifest = JSON.stringify({ name: "mz-3d-viewer", version: "0.1.0", files: ["dist-lib"] });
+  const manifest = JSON.stringify({ name: "mz-3d-viewer", version: "0.1.0", files: ["dist-lib", ".agents/skills/mz-3d-viewer"] });
   writeFileSync(path.join(cwd, "package.json"), manifest);
   for (const file of [
-    "LICENSE", "README.md", "dist-lib/LICENSE.three.txt", "dist-lib/index.js", "dist-lib/types/lib/index.d.ts",
+    ".agents/skills/mz-3d-viewer/SKILL.md", "LICENSE", "README.md", "dist-lib/LICENSE.three.txt", "dist-lib/index.js", "dist-lib/types/lib/index.d.ts",
     "dist-lib/occt/step-worker.js", "dist-lib/occt/occt-import-js.js", "dist-lib/occt/occt-import-js.wasm",
     "dist-lib/occt/license.occt.txt", "dist-lib/occt/license.occt-import-js.txt"
   ]) {

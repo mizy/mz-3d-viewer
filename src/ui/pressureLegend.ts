@@ -1,3 +1,4 @@
+import type { PressureCaption } from "./pressureCapture";
 import { pressureDescriptor } from "../data/catalog/fields";
 import type { SurfaceDataset } from "../data/catalog/dataset";
 import type { Point3 } from "../data/arrays/surface";
@@ -32,6 +33,10 @@ export function createPressureLegend(activeModel: () => { id: string; data: Surf
   toggle.addEventListener("change", () => { readout.textContent = ""; });
   return {
     sync,
+    caption(): PressureCaption | null {
+      if (panel.hidden) return null;
+      return { unit: unit.textContent, low: low.textContent, high: high.textContent, constant: ramp.hidden === true, reading: readout.textContent };
+    },
     probing: () => !panel.hidden && toggle.checked,
     show(hit: { modelId: string; partIndex: number; triangleIndex: number | null; localPoint: Point3 | null } | null) {
       const model = activeModel();

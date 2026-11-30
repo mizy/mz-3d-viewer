@@ -14,10 +14,11 @@ type PickView = {
 
 /** WebGPU adapter for screen-space pick requests. Input tools consume hits through Stage.pick. */
 export class SurfacePicker {
-  readonly scene = new PickScene();
+  readonly scene: PickScene;
   private readonly pickPass: PickPass;
   private version = 0;
   constructor(renderer: THREE.WebGPURenderer, private readonly canvas: HTMLCanvasElement, private readonly view: PickView) {
+    this.scene = new PickScene(renderer.hasFeature("primitive-index"));
     this.pickPass = new PickPass(renderer, this.scene);
   }
   invalidate(): void { this.version++; }
