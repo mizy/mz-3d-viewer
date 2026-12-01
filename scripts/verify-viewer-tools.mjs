@@ -85,7 +85,9 @@ try {
     await page.locator(".entity-name:visible").tap();
     assert(await page.evaluate(() => {
       const model = window.__mzViewer.stage.active;
-      return model.parts[model.selectedPart].mesh.material === model.appearance.highlight;
+      const mesh = model.parts[model.selectedPart].mesh;
+      const source = model.appearance.byMesh.get(mesh).material;
+      return mesh.material === model.appearance.selectionMaterials.get(source);
     }), "selected part highlighted without changing siblings");
     await page.getByRole("button", { name: "隐藏 紧固件 3", exact: true }).tap();
     assert(await page.evaluate(() => {

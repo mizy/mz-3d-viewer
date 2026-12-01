@@ -155,8 +155,9 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
   the file's colors and textures.
 - **Picking and framing:** the picker next to the display controls switches between **面 / 边**
   and **体**. Face mode highlights one CAD face (one triangle on polygonal models) or a visible
-  edge. Body mode highlights the whole part. Hover is amber, selection is green, and clicking
-  empty space clears the selection. Edge picking is available while the edge overlay is visible.
+  edge. Body mode highlights the whole part. Hover is amber. Selected faces and parts have a blue
+  tint that preserves material shading, and selected edges appear blue. Clicking empty space clears
+  the selection. Edge picking is available while the edge overlay is visible.
   CAD boundaries are grouped by their adjacent faces; the crease-angle control applies to
   polygonal edge extraction. GPU IDs and view depth drive selection, rotation and measurement.
   Double-click to frame the selected part, or press Shift+F to frame the visible scene.

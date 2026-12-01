@@ -53,7 +53,7 @@ export class CadSurfaceBatches {
   private readonly batches: Batch[] = [];
   private readonly coveredParts: THREE.Mesh[] = [];
 
-  constructor(private readonly root: THREE.Object3D, source: readonly THREE.Mesh[], material: THREE.Material,
+  constructor(private readonly root: THREE.Object3D, source: readonly THREE.Mesh[], material: THREE.Material | THREE.Material[],
     buffers: readonly CadBatchBuffers[]) {
     this.group.visible = false;
     this.group.matrixWorldAutoUpdate = false;
@@ -61,7 +61,7 @@ export class CadSurfaceBatches {
     this.append(source, material, buffers);
   }
 
-  append(source: readonly THREE.Mesh[], material: THREE.Material, buffers: readonly CadBatchBuffers[]): void {
+  append(source: readonly THREE.Mesh[], material: THREE.Material | THREE.Material[], buffers: readonly CadBatchBuffers[]): void {
     for (const { position, normal, index, bounds, members } of buffers) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));

@@ -148,6 +148,35 @@ try {
   await page.waitForFunction(() => window.__mzViewer.stage.active.appearance.hoveredGeometry === null);
   assert.deepEqual(await facePixels(page, faceCenters), originalPixels);
   console.log("✓ STEP hover highlights only the hit CAD face and restores it on leave");
+  await hoverWorldPoint(page, faceCenters[1]);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expectSoon(page, () => window.__mzViewer.stage.active.selectedFace?.count === 6, "select one CAD face");
+  await page.mouse.move(200, 120);
+  const selectedPixels = await facePixels(page, faceCenters);
+  assert.deepEqual([selectedPixels[0], selectedPixels[2]], [originalPixels[0], originalPixels[2]]);
+  assert(selectedPixels[1][2] > selectedPixels[1][0] + 25, "selected face is distinctly blue");
+  await page.evaluate(() => window.__mzViewer.stage.selectPart(0));
+  const selectedBody = await facePixels(page, faceCenters);
+  const greenChannels = selectedBody.map((pixel) => pixel[1]);
+  assert(selectedBody.every(([r, , b]) => b > r + 20), "the entire selected body has the tint");
+  assert(Math.max(...greenChannels) - Math.min(...greenChannels) >= 15, "selection retains directional shading");
+  await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("xray"));
+  assert(await page.evaluate(() => {
+    const { parts, appearance } = window.__mzViewer.stage.active;
+    const tinted = parts[0].mesh.material;
+    const base = appearance.override.xray;
+    return tinted !== base && tinted.transparent && !tinted.depthWrite && tinted.opacity === base.opacity;
+  }), "the selected body retains X-ray transparency");
+  await page.evaluate(async () => {
+    const stage = window.__mzViewer.stage;
+    await stage.setDisplayStyle("wireframe");
+    if (!stage.active.parts[0].mesh.material.wireframe) throw Error("selection turned the wireframe into a solid");
+    await stage.setDisplayStyle("solid");
+    stage.selectPart(null);
+  });
+  assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "clearing restores the original shading");
+  console.log("✓ CAD selection tints only the selected geometry and retains shading, X-ray and wireframe");
   await edge.click();
   await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible &&
     window.__mzViewer.stage.active.edges.children.length > 0);
@@ -205,6 +234,7 @@ try {
     await page.mouse.click(x, y);
   }
 
+  await page.waitForFunction(() => !window.__mzViewer.stage.isNavigationReduced);
   const faceCenter = await facePoint(0.5, 0.5);
   await page.mouse.move(faceCenter.x, faceCenter.y);
   await page.waitForFunction(() => {
@@ -224,7 +254,7 @@ try {
     const mesh = model.parts[0].mesh;
     return model.selectedFace?.count === 6 && model.selectedEdge === null &&
       Array.isArray(mesh.material) && mesh.geometry.groups.some(({ materialIndex, count }) =>
-        mesh.material[materialIndex] === model.appearance.highlight && count === 6);
+        mesh.material[materialIndex] === model.appearance.selectionMaterials.get(model.appearance.override.solid) && count === 6);
   }, "face selection highlights only the picked CAD face");
 
   const edgePoint = await facePoint(0, 0.5);
@@ -257,7 +287,7 @@ try {
   await page.mouse.move(faceCenter.x + 5, faceCenter.y);
   await expectSoon(page, () => {
     const { appearance } = window.__mzViewer.stage.active;
-    return appearance.surfaces[0].mesh.material === appearance.highlight;
+    return appearance.surfaces[0].mesh.material === appearance.selectionMaterials.get(appearance.override.solid);
   }, "selection stays highlighted when hovered again");
   await page.mouse.click(360, 125);
   await page.waitForFunction(() => window.__mzViewer.stage.active.selectedPart === null);
@@ -416,6 +446,30 @@ try {
   await expectSoon(page, (count) => window.__mzViewer.stage.active.selectedEdge?.count === count,
     "clicking a curved edge selects all of its segments", curve.count);
   console.log(`✓ curved CAD edge selects all ${curve.count} tessellated segments`);
+
+  await page.click("#brandLink");
+  await page.locator("#fileInput").setInputFiles(["cube.obj", "cube.mtl", "cube-texture.png"]
+    .map(file => new URL("../samples/obj/" + file, import.meta.url).pathname));
+  await page.waitForFunction(() => window.__mzViewer.stage.active?.format === "obj" &&
+    document.getElementById("progressWrap").hidden);
+  await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    await stage.setDisplayStyle("solid");
+    stage.setActiveMaterial("original");
+    stage.setStandardView("front", false);
+    stage.selectPart(0);
+  });
+  assert(await page.evaluate(() => {
+    const { parts, appearance } = window.__mzViewer.stage.active;
+    const mesh = parts[0].mesh;
+    const base = appearance.byMesh.get(mesh).material;
+    return base.map?.image && mesh.material !== base && mesh.material.map === base.map;
+  }), "the tint samples the imported texture");
+  // Sample cell centres. The 20 mm face maps the eight checkerboard cells per side.
+  const checks = await facePixels(page, [-8.75, -6.25, -3.75, -1.25].map(x => [x, -8.75, 10]));
+  const values = checks.map(([r, g, b]) => r + g + b);
+  assert(Math.max(...values) - Math.min(...values) > 60, "the checkerboard remains visible on the selected part");
+  console.log("✓ original OBJ texture stays visible under the selection tint");
 
   assert.deepEqual(errors, []);
   console.log(`✓ gray shading: STEP face tones ${faces.join(" / ")}; parallel faces ${near} / ${far}`);

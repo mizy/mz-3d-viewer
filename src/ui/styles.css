@@ -249,7 +249,7 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 #entitySearch { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: #090f1590; color: var(--text); font-size: 16px; padding: 8px 12px; margin: 8px 0; }
 .entity-list { list-style: none; padding: 0; margin: 0; max-height: min(360px, calc(100dvh - 360px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .entity-row { display: flex; align-items: center; border-radius: 10px; padding-left: 10px; }
-.entity-row.selected { background: #b7fbd81b; color: var(--accent); }
+.entity-row.selected { background: #78aeff20; color: #a8caff; }
 .entity-row.muted .entity-name { opacity: .45; }
 .entity-name { flex: 1; min-width: 0; min-height: 44px; padding: 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: transparent; font-size: 12px; }
 .entity-row .icon-btn { width: 38px; }

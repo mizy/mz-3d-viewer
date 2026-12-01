@@ -13,7 +13,7 @@ export class ViewportRenderer {
   constructor(private readonly gpu: THREE.WebGPURenderer, private readonly container: THREE.Object3D) {}
 
   attach(model: RenderModel, meshes: readonly THREE.Mesh[], buffers: readonly CadBatchBuffers[]): void {
-    const material = model.appearance.override?.solid ?? model.appearance.highlight;
+    const material = model.appearance.override?.solid ?? meshes[0].material;
     const existing = this.batches.get(model);
     if (existing) { existing.append(meshes, material, buffers); return; }
     const batch = new CadSurfaceBatches(model.root, meshes, material, buffers);

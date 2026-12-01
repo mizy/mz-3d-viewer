@@ -16,7 +16,7 @@ import { EdgeHighlight } from "../renderer/geometry/edgeHighlight";
 import type { CadFaceSpan } from "../data/arrays/cadFaces";
 import { disposeObject } from "../renderer/frames/dispose";
 import type { ParsedModel } from "../loaders/mesh/types";
-import { createAppearance, applyAppearance, disposeAppearance, setMaterialPreset, type MaterialPreset, type ModelAppearance, type DisplayStyle, type SurfaceHighlight } from "../renderer/geometry/appearance";
+import { createAppearance, applyAppearance, disposeAppearance, setMaterialPreset, SELECTED_EDGE_COLOR, type MaterialPreset, type ModelAppearance, type DisplayStyle, type SurfaceHighlight } from "../renderer/geometry/appearance";
 import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
 import { PivotGizmo } from "../interaction/navigation/pivotGizmo";
 import { SurfacePicker, type PickOptions } from "../renderer/geometry/surfacePicker";
@@ -410,7 +410,7 @@ export class Stage {
     const edge = handle.selectedEdge;
     let overlay = this.selectedEdges.get(handle.id);
     if (edge !== null && overlay === undefined) {
-      overlay = new EdgeHighlight(this.clippingGroup, 0x8ff6bc, 5);
+      overlay = new EdgeHighlight(this.clippingGroup, SELECTED_EDGE_COLOR, 4);
       this.selectedEdges.set(handle.id, overlay);
     }
     overlay?.set(edge, this.displayStyle === "edges" &&
