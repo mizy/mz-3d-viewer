@@ -10,6 +10,7 @@ type PickPassRequest = Readonly<{
   version: number;
   prepare: (edges: boolean, lineScale: number) => void;
   edges: boolean;
+  partAtClick: boolean;
   triangle?: boolean;
   snap?: boolean;
 }>;
@@ -24,15 +25,18 @@ export type PickSample = Readonly<{
   viewZ: number;
 }>;
 
+type PickRenderState = Readonly<{
+  version: number;
+  edges: boolean;
+  worldMatrix: THREE.Matrix4;
+  projectionMatrix: THREE.Matrix4;
+}>;
+
 /** @entry Sample a cached WebGPU ID buffer. The same pixel carries view depth. */
 export class PickPass {
   private target: THREE.RenderTarget | null = null;
   private detailTarget: THREE.RenderTarget | null = null;
-  private renderedVersion = -1;
-  private renderedEdges = false;
-  private frame = 0;
-  private readonly worldMatrix = new THREE.Matrix4();
-  private readonly projectionMatrix = new THREE.Matrix4();
+  private rendered: PickRenderState | null = null;
   private readonly clearColor = new THREE.Color();
   private readonly size = new THREE.Vector2();
 
@@ -49,21 +53,23 @@ export class PickPass {
     if (width < 1 || height < 1) return null;
     request.camera.updateWorldMatrix(true, false);
     const target = this.ensureTarget(width, height);
-    if (this.isStale(request)) {
+    let rendered = this.rendered;
+    if (!rendered || rendered.version !== request.version || rendered.edges !== request.edges ||
+        !matchesCamera(rendered, request.camera)) {
       request.prepare(request.edges, request.pixelRatio / this.renderer.getPixelRatio());
       this.draw(this.pickScene.scene, request.camera, target);
-      this.worldMatrix.copy(request.camera.matrixWorld);
-      this.projectionMatrix.copy(request.camera.projectionMatrix);
-      this.renderedVersion = request.version;
-      this.renderedEdges = request.edges;
-      this.frame += 1;
+      rendered = this.rendered = {
+        version: request.version,
+        edges: request.edges,
+        worldMatrix: request.camera.matrixWorld.clone(),
+        projectionMatrix: request.camera.projectionMatrix.clone()
+      };
     }
 
-    const frame = this.frame;
     const x = clampPixel((request.ndcX + 1) * width / 2, width);
     const y = clampPixel((1 - request.ndcY) * height / 2, height);
     const [id, instanceIndex, viewZ, triangle] = await this.read(target, x, y);
-    if (id === 0 || !this.isCurrent(frame, request)) return null;
+    if (id === 0 || !this.isCurrent(rendered, request, target)) return null;
 
     const pixelX = (x + 0.5) * 2 / width - 1;
     const pixelY = 1 - (y + 0.5) * 2 / height;
@@ -71,17 +77,17 @@ export class PickPass {
     let triangleIndex = triangle > 0 ? triangle - 1 : null;
     if ((request.snap === true || request.triangle === true) && triangleIndex === null && edgeIndex === null) {
       triangleIndex = await this.pickTriangle(request.camera, { id, instanceIndex, pixelX, pixelY, width, height });
-      if (!this.isCurrent(frame, request)) return null;
+      if (!this.isCurrent(rendered, request, target)) return null;
     }
     return { id, instanceIndex, triangleIndex, edgeIndex, ndcX: pixelX, ndcY: pixelY, viewZ };
   }
 
   dispose(): void {
-    this.frame += 1;
     this.target?.dispose();
     this.detailTarget?.dispose();
     this.target = null;
     this.detailTarget = null;
+    this.rendered = null;
   }
 
   private ensureTarget(width: number, height: number): THREE.RenderTarget {
@@ -89,19 +95,17 @@ export class PickPass {
     if (current !== null && current.width === width && current.height === height) return current;
     current?.dispose();
     this.target = createTarget(width, height);
-    this.renderedVersion = -1;
+    this.rendered = null;
     return this.target;
   }
 
-  private isCurrent(frame: number, request: PickPassRequest): boolean {
+  private isCurrent(rendered: PickRenderState, request: PickPassRequest, target: THREE.RenderTarget): boolean {
+    // WebGPU queues the pixel copy before awaiting readback. A later draw with different
+    // edge settings can reuse the texture without invalidating the copy already in flight.
+    if (this.target !== target || this.rendered?.version !== rendered.version) return false;
+    if (request.partAtClick) return true;
     request.camera.updateWorldMatrix(true, false);
-    return frame === this.frame && !this.isStale(request);
-  }
-
-  private isStale({ camera, version, edges }: PickPassRequest): boolean {
-    return version !== this.renderedVersion || edges !== this.renderedEdges ||
-      !this.worldMatrix.equals(camera.matrixWorld) ||
-      !this.projectionMatrix.equals(camera.projectionMatrix);
+    return matchesCamera(rendered, request.camera);
   }
 
   private async pickTriangle(camera: THREE.Camera, pixel: {
@@ -150,6 +154,10 @@ export class PickPass {
       renderer.setRenderTarget(previousTarget);
     }
   }
+}
+
+function matchesCamera(rendered: PickRenderState, camera: THREE.Camera): boolean {
+  return rendered.worldMatrix.equals(camera.matrixWorld) && rendered.projectionMatrix.equals(camera.projectionMatrix);
 }
 
 function createTarget(width: number, height: number): THREE.RenderTarget {

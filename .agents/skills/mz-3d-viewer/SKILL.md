@@ -14,6 +14,8 @@ description: Use MZ 3D Viewer to inspect local CAD or pressure files, embed the 
 | Embed a viewer or populate a Three scene | Import `createModelViewer` or `parseModel` from `@mizy/mz-3d-viewer`. Supply sibling assets through `viewer.load(files)` or the parser's `companions` option. | Keep the returned viewer for subsequent loads and call `dispose()` on unmount. A custom scene takes ownership of the parsed render resources. |
 | Change the viewer | In the source checkout read `AGENTS.md` and `docs/architecture.md`. Trace the app from `src/main.ts` or the SDK from `src/lib/`. | Use the relevant browser check below and report what happened with the actual file. |
 
+CAD files open with their authored body and face colors. The edge overlay uses CAD face boundaries and stays visible during navigation. Triangle-mesh formats open in solid mode. Use the separate wireframe display when inspecting triangulation.
+
 For a numerical pressure probe, pass the source part, zero-based triangle index and point **in that part's coordinates**. Node pressure is interpolated and cell pressure is constant on its triangle. Return the field's declared unit alongside the reading. The bundled `samples/pressure/plate.vtp` gives **100 Pa** at `probePressure(dataset.parts[0], 0, [0, 0, 0])`. A bare STEP contains geometry. A matching pressure result must come from a field file.
 
 In the web app, use Scene Settings → 保存截图 for a pressure PNG with its scale, unit and current probe. Where WebMCP is exposed, query `mz_model_info` for the active ID, units, pressure and paged parts, then `mz_probe_pressure` with that model ID, part, source triangle and local surface point. Both tools are read-only.
@@ -31,6 +33,7 @@ Use Node 24 and pnpm 12.18.0, as in CI. Run `pnpm install --frozen-lockfile`. Fo
 | CPU reader, SDK entry or packaged assets | `pnpm build:pkg && pnpm verify:package` exercises the built package in Chrome, including CPU-only imports. |
 | Pressure colors, units or probes | `pnpm verify:pressure --url=http://localhost:8901/ --offline` checks colors and known point and cell readings. |
 | Picking, wheel zoom, or navigation quality | `pnpm verify:inspection --url=http://localhost:8901/` for geometry and cursor anchoring. Use `pnpm verify:performance --url=http://localhost:8901/` for moving resolution, draw calls and idle restoration. |
+| Assembly tree or visibility | `pnpm verify:entities --url=http://localhost:8901/` opens a nested STEP and a flat STL and exercises right-click hide/show in the tree and canvas. |
 | Streaming or CAD batches | `pnpm verify:large-step --url=http://localhost:8901/` uses the generated assembly. For a real-file offline run use the command below. |
 | Domain boundaries | `pnpm typecheck` checks TypeScript and the architecture import rules. |
 

@@ -27,6 +27,23 @@ async function facePixels(page, points) {
   }, points);
 }
 
+async function outlinePixels(page) {
+  return page.evaluate(async () => {
+    const image = new Image();
+    image.src = await window.__mzViewer.capture();
+    await image.decode();
+    const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, image.width, image.height);
+    let amber = 0, blue = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 225 && data[i+1] > 150 && data[i+1] < 207 && data[i+2] < 82) amber++;
+      if (data[i] < 85 && data[i+1] > 140 && data[i+1] < 195 && data[i+2] > 225) blue++;
+    }
+    return { amber, blue };
+  });
+}
+
 async function hoverWorldPoint(page, coordinates) {
   const { x, y } = await page.evaluate((coordinates) => {
     const { stage } = window.__mzViewer;
@@ -109,6 +126,7 @@ try {
   await page.waitForFunction(() => window.__mzViewer !== undefined);
   await page.locator("#fileInput").setInputFiles(cube);
   await page.waitForFunction(() => window.__mzViewer.stage.active?.format === "step" && document.getElementById("progressWrap").hidden);
+  await page.evaluate(() => window.__mzViewer.stage.setActiveMaterial("gray"));
   const edge = page.getByRole("button", { name: "边线", exact: true });
   assert.equal(await edge.getAttribute("aria-pressed"), "true", "edges start enabled");
   await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible &&
@@ -128,45 +146,35 @@ try {
   const faces = originalPixels.map((pixel) => pixel[1]).sort((a, b) => a - b);
   assert(faces[1] - faces[0] >= 12 && faces[2] - faces[1] >= 12, `STEP face contrast: ${faces}`);
   await hoverWorldPoint(page, faceCenters[1]);
-  await page.waitForFunction(() => window.__mzViewer.stage.active.appearance.hoveredGeometry !== null);
-  const topHover = await facePixels(page, faceCenters);
-  assert.deepEqual([topHover[0], topHover[2]], [originalPixels[0], originalPixels[2]]);
-  assert(topHover[1][0] - originalPixels[1][0] > 25, "only the pointed CAD face changes color");
-  await hoverWorldPoint(page, faceCenters[2]);
-  await page.waitForFunction(async (point) => {
-    const { stage } = window.__mzViewer;
-    const p = stage.camera.position.clone().set(...point).project(stage.camera);
-    const view = document.getElementById("view").getBoundingClientRect();
-    const hit = await stage.pick(view.left + (p.x + 1) * view.width / 2, view.top + (1 - p.y) * view.height / 2);
-    return Boolean(hit && hit.face !== null && hit.mesh.geometry.groups.some(({ start, count, materialIndex }) =>
-      materialIndex === 1 && start <= hit.face.start && start + count >= hit.face.start + hit.face.count));
-  }, faceCenters[2]);
-  const frontHover = await facePixels(page, faceCenters);
-  assert.deepEqual(frontHover[1], originalPixels[1], "leaving a face restores it");
-  assert(frontHover[2][0] - originalPixels[2][0] > 25);
-  await page.mouse.move(200, 120);
-  await page.waitForFunction(() => window.__mzViewer.stage.active.appearance.hoveredGeometry === null);
-  assert.deepEqual(await facePixels(page, faceCenters), originalPixels);
-  console.log("✓ STEP hover highlights only the hit CAD face and restores it on leave");
-  await hoverWorldPoint(page, faceCenters[1]);
+  await page.waitForFunction(() => window.__mzViewer.stage.hoveredSurface?.face);
+  assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "hover keeps the three face interiors intact");
+  const hoverPixels = await outlinePixels(page);
+  assert(hoverPixels.amber > 100 && hoverPixels.blue === 0, "visible amber hover contour");
   await page.mouse.down();
   await page.mouse.up();
   await expectSoon(page, () => window.__mzViewer.stage.active.selectedFace?.count === 6, "select one CAD face");
+  const clickedPixels = await outlinePixels(page);
+  assert(clickedPixels.blue > hoverPixels.amber && clickedPixels.amber === 0, "the thicker blue selection wins at the pointer");
+  await hoverWorldPoint(page, faceCenters[2]);
+  await page.waitForFunction(() => {
+    const s = window.__mzViewer.stage;
+    return s.hoveredSurface?.face && s.hoveredSurface.face.start !== s.active.selectedFace.start;
+  });
+  const adjacent = await outlinePixels(page);
+  assert(adjacent.blue > 100 && adjacent.amber > 100, "adjacent selected and hovered faces have distinct contours");
+  assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "both contours leave the base surface intact");
   await page.mouse.move(200, 120);
-  const selectedPixels = await facePixels(page, faceCenters);
-  assert.deepEqual([selectedPixels[0], selectedPixels[2]], [originalPixels[0], originalPixels[2]]);
-  assert(selectedPixels[1][2] > selectedPixels[1][0] + 25, "selected face is distinctly blue");
+  await page.waitForFunction(() => window.__mzViewer.stage.hoveredSurface === null);
+  assert.equal((await outlinePixels(page)).amber, 0, "leaving the model clears the hover contour");
   await page.evaluate(() => window.__mzViewer.stage.selectPart(0));
-  const selectedBody = await facePixels(page, faceCenters);
-  const greenChannels = selectedBody.map((pixel) => pixel[1]);
-  assert(selectedBody.every(([r, , b]) => b > r + 20), "the entire selected body has the tint");
-  assert(Math.max(...greenChannels) - Math.min(...greenChannels) >= 15, "selection retains directional shading");
+  assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "body selection preserves original shading");
+  assert((await outlinePixels(page)).blue > 100);
   await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("xray"));
   assert(await page.evaluate(() => {
     const { parts, appearance } = window.__mzViewer.stage.active;
-    const tinted = parts[0].mesh.material;
+    const material = parts[0].mesh.material;
     const base = appearance.override.xray;
-    return tinted !== base && tinted.transparent && !tinted.depthWrite && tinted.opacity === base.opacity;
+    return material === base && material.transparent && !material.depthWrite && material.opacity === base.opacity;
   }), "the selected body retains X-ray transparency");
   await page.evaluate(async () => {
     const stage = window.__mzViewer.stage;
@@ -176,7 +184,7 @@ try {
     stage.selectPart(null);
   });
   assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "clearing restores the original shading");
-  console.log("✓ CAD selection tints only the selected geometry and retains shading, X-ray and wireframe");
+  console.log("✓ visible CAD outlines preserve shading, X-ray and wireframe");
   await edge.click();
   await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible &&
     window.__mzViewer.stage.active.edges.children.length > 0);
@@ -239,9 +247,7 @@ try {
   await page.mouse.move(faceCenter.x, faceCenter.y);
   await page.waitForFunction(() => {
     const model = window.__mzViewer.stage.active;
-    return model.selectedPart === null && model.appearance.hoveredGeometry?.groups.some(
-      ({ materialIndex, count }) => materialIndex === 1 && count === 6
-    );
+    return model.selectedPart === null && window.__mzViewer.stage.hoveredSurface?.face?.count === 6;
   });
   await page.mouse.move(360, 125);
   await page.waitForFunction(() => {
@@ -253,8 +259,7 @@ try {
     const model = window.__mzViewer.stage.active;
     const mesh = model.parts[0].mesh;
     return model.selectedFace?.count === 6 && model.selectedEdge === null &&
-      Array.isArray(mesh.material) && mesh.geometry.groups.some(({ materialIndex, count }) =>
-        mesh.material[materialIndex] === model.appearance.selectionMaterials.get(model.appearance.override.solid) && count === 6);
+      mesh.material === model.appearance.override.solid && model.appearance.outlines.get(mesh)?.marks.some(mark => mark.selected && mark.face?.count === 6);
   }, "face selection highlights only the picked CAD face");
 
   const edgePoint = await facePoint(0, 0.5);
@@ -278,16 +283,16 @@ try {
   await page.mouse.move(faceCenter.x, faceCenter.y);
   await expectSoon(page, () => {
     const model = window.__mzViewer.stage.active;
-    return model.parts[0].mesh.material === model.appearance.hover &&
+    return model.appearance.outlines.get(model.parts[0].mesh)?.body === "hovered" &&
       model.parts[0].mesh.geometry.groups.length === 0;
-  }, "body hover paints the whole mesh");
+  }, "body hover outlines the mesh");
   await clickFace(0.5, 0.5);
   // Picking is answered by the GPU, so a click settles a frame later than the pointerup event.
   await page.waitForFunction(() => window.__mzViewer.stage.active.selectedPart === 0);
   await page.mouse.move(faceCenter.x + 5, faceCenter.y);
   await expectSoon(page, () => {
     const { appearance } = window.__mzViewer.stage.active;
-    return appearance.surfaces[0].mesh.material === appearance.selectionMaterials.get(appearance.override.solid);
+    return appearance.outlines.get(appearance.surfaces[0].mesh)?.body === "selected";
   }, "selection stays highlighted when hovered again");
   await page.mouse.click(360, 125);
   await page.waitForFunction(() => window.__mzViewer.stage.active.selectedPart === null);
@@ -295,7 +300,7 @@ try {
   await page.mouse.move(faceCenter.x, faceCenter.y);
   await expectSoon(page, () => {
     const { appearance } = window.__mzViewer.stage.active;
-    return appearance.surfaces[0].mesh.material === appearance.override.solid && appearance.hoveredGeometry === null;
+    return appearance.surfaces[0].mesh.material === appearance.override.solid && appearance.outlines.size === 0;
   }, "measurement suppresses hover");
   await clickFace(0.01, 0.01);
   await clickFace(0.99, 0.01);
@@ -342,9 +347,9 @@ try {
   assert(await page.isHidden("#scaleBar"), "unknown STL units do not display a physical scale");
   await page.locator(".projection-switch label:has(#projectionPerspective)").click();
   assert(await page.evaluate(() => window.__mzViewer.stage.camera.isPerspectiveCamera &&
-    window.__mzViewer.stage.active.edges.visible));
+    window.__mzViewer.stage.modelList[0].edges.visible && window.__mzViewer.stage.active.edges === null));
   await edge.click();
-  assert(await page.evaluate(() => !window.__mzViewer.stage.active.edges.visible));
+  assert(await page.evaluate(() => !window.__mzViewer.stage.modelList[0].edges.visible && window.__mzViewer.stage.active.edges === null));
   console.log("✓ fit all, light background and scale limited to known units");
 
   // Two faces have the same surface normal and material. Their depth alone must change the tone.
@@ -463,14 +468,34 @@ try {
     const { parts, appearance } = window.__mzViewer.stage.active;
     const mesh = parts[0].mesh;
     const base = appearance.byMesh.get(mesh).material;
-    return base.map?.image && mesh.material !== base && mesh.material.map === base.map;
-  }), "the tint samples the imported texture");
+    return base.map?.image && mesh.material === base;
+  }), "outlining preserves the imported material and texture");
   // Sample cell centres. The 20 mm face maps the eight checkerboard cells per side.
   const checks = await facePixels(page, [-8.75, -6.25, -3.75, -1.25].map(x => [x, -8.75, 10]));
   const values = checks.map(([r, g, b]) => r + g + b);
   assert(Math.max(...values) - Math.min(...values) > 60, "the checkerboard remains visible on the selected part");
-  console.log("✓ original OBJ texture stays visible under the selection tint");
+  console.log("✓ original OBJ texture stays visible inside the selection outline");
 
+  await page.click("#brandLink");
+  await page.locator("#fileInput").setInputFiles({
+    name: "occlusion.obj", mimeType: "text/plain",
+    buffer: Buffer.from("o front\nv -3 -3 1\nv 3 -3 1\nv 3 3 1\nv -3 3 1\nf 1 2 3 4\n" +
+      "o rear\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 5 6 7 8\n")
+  });
+  await page.waitForFunction(() => window.__mzViewer.stage.active?.parts.length === 2 && document.querySelector("#progressWrap").hidden);
+  await page.evaluate(async () => {
+    const stage = window.__mzViewer.stage;
+    stage.setStandardView("front", false);
+    await stage.setDisplayStyle("edges");
+    stage.selectPart(stage.active.parts.findIndex(({ mesh }) => mesh.name === "rear"));
+  });
+  assert.equal((await outlinePixels(page)).blue, 0, "occluding solid hides the rear selection contour");
+  await page.evaluate(() => {
+    const stage = window.__mzViewer.stage;
+    stage.setPartVisible(stage.active.parts.findIndex(({ mesh }) => mesh.name === "front"), false);
+  });
+  assert((await outlinePixels(page)).blue > 100, "revealing the rear part reveals its contour");
+  console.log("✓ selected contours respect foreground occlusion and part visibility");
   assert.deepEqual(errors, []);
   console.log(`✓ gray shading: STEP face tones ${faces.join(" / ")}; parallel faces ${near} / ${far}`);
 } finally {

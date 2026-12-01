@@ -112,11 +112,13 @@ function buildMesh(payload: SurfacePart, materials: Map<string, THREE.MeshStanda
   if (position.length === 0) return null;
   const geometry = surfaceGeometry(payload);
   bindCadPart(geometry, payload);
+  if (payload.colors) geometry.setAttribute("color", new THREE.BufferAttribute(payload.colors, 3));
 
-  const materialKey = materials === null ? "" : color.join(",");
+  const materialKey = payload.colors ? "vertex" : color.join(",");
   let material = materials?.get(materialKey);
   if (material === undefined) {
-    material = createCadFaceMaterial(color);
+    material = createCadFaceMaterial(payload.colors ? [1, 1, 1] : color);
+    material.vertexColors = Boolean(payload.colors);
     materials?.set(materialKey, material);
   }
   const mesh = new THREE.Mesh(geometry, material);

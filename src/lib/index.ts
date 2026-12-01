@@ -20,5 +20,5 @@ export { createModelViewer, type ModelViewer, type ViewerOptions } from "./viewe
 
 export { readSurfaceData } from "./readSurfaceData";
 export type { SurfaceDataset } from "../data/catalog/dataset";
-export type { SurfacePart, PressureField } from "../data/arrays/surface";
+export type { AssemblyEntry, SurfacePart, PressureField } from "../data/arrays/surface";
 export { probePressure } from "../postprocessing/fields/pressure";

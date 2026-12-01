@@ -278,14 +278,14 @@ check("STEP 加载并渲染（OpenCascade wasm）", stepSummary.models[0]?.forma
   `tri=${stepSummary.models[0]?.triangles} 模型占画面 ${(stepDiff * 100).toFixed(1)}%`);
 
 await openTool(page, "#materialBtn");
-check("STEP 打开即显示中性灰", await page.getAttribute('[data-material="gray"]', "aria-pressed") === "true" &&
+check("STEP 打开即显示源颜色", await page.getAttribute('[data-material="original"]', "aria-pressed") === "true" &&
   await page.evaluate(() => window.__mzViewer.stage.active.appearance.surfaces.every(({ mesh }) =>
-    mesh.material.color.getHexString() === "696969")));
+    mesh.material.color.getHexString() === "a0a0a0")));
 await page.click('[data-material="blue"]');
 check("一键切换哑光蓝预设", (await signature()).blueBias > stepFrame.blueBias + 2);
-await page.click('[data-material="gray"]');
+await page.click('[data-material="original"]');
 await page.keyboard.press("Escape");
-check("切回默认灰后 STEP 画面一致", diffRatio(await signature(), stepFrame) < 0.01);
+check("切回源颜色后 STEP 画面一致", diffRatio(await signature(), stepFrame) < 0.01);
 
 await boot();
 const mfSummary = await loadSample([sample.mf]);
@@ -333,7 +333,7 @@ check("不支持的格式给提示而不是静默失败", junkToast.includes("�
 // ---------------------------------------------------------------- 3. display & interaction
 
 await boot();
-await loadSample([sample.stl]);
+await loadSample([sample.step]);
 const edgeFrame = await signature();
 const defaultEdges = await page.isChecked("#styleEdges") &&
   await page.getAttribute("#styleBtn", "aria-pressed") === "true" &&
@@ -342,7 +342,7 @@ const edgeFrameAgain = await signature();
 await page.click("#styleBtn");
 const solidFrame = await signature();
 const edgeDiff = diffRatio(edgeFrame, solidFrame);
-check("打开模型默认展示边线", edgeDiff > 0.002 && defaultEdges,
+check("打开 CAD 模型默认展示边线", edgeDiff > 0.002 && defaultEdges,
   `${(edgeDiff * 100).toFixed(2)}% 的画面采样格发生变化`);
 check("边线模式像素稳定", diffRatio(edgeFrame, edgeFrameAgain) < 0.01, `${(diffRatio(edgeFrame, edgeFrameAgain) * 100).toFixed(2)}% 抖动`);
 
@@ -376,6 +376,11 @@ const xrayFrame = await signature();
 check("X-ray 透射模式产生不同渲染", (await page.evaluate(() => window.__mzViewer.summary().style)) === "xray" && diffRatio(xrayFrame, solidFrame) > 0.01);
 await page.keyboard.press("w");
 await page.waitForTimeout(300);
+
+await boot();
+await loadSample([sample.stl]);
+check("STL 以实体显示并禁用 CAD 边线", await page.isDisabled("#styleBtn") && await page.isDisabled("#styleEdges") &&
+  await page.isChecked("#styleSolid") && await page.evaluate(() => window.__mzViewer.stage.active.edges === null));
 
 await openTool(page, "#sidebarToggle");
 await page.locator(".model-item .icon-btn").first().click();
@@ -611,7 +616,7 @@ for (const [width, height] of [[320, 568], [844, 390]]) {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.getElementById("sidebarToggle").getAttribute("aria-expanded") === "false");
   const layoutOk = await page.evaluate(() => {
-    const controls = document.querySelectorAll(".topbar .btn, .tool-dock .dock-btn");
+    const controls = document.querySelectorAll(".topbar .btn:not(:disabled), .tool-dock .dock-btn:not(:disabled)");
     return [...controls].every((control) => {
       const box = control.getBoundingClientRect();
       return box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.height >= 44;

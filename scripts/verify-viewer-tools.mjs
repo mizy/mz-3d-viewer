@@ -59,7 +59,7 @@ try {
     await page.waitForFunction(() => window.__mzViewer.stage.active.explode === 0);
     assert.deepEqual(await page.evaluate(() => window.__mzViewer.stage.active.parts.map((part) => part.mesh.matrix.toArray())), assembled, "exact assembly restoration");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible === true);
+    assert(await page.locator("#styleBtn").isDisabled(), "procedural mesh demo has no CAD edges");
     await openTool(page, "#explodeBtn", "tap");
     assert.equal(await page.locator("#explodeRange").inputValue(), "0", "reopening preserves restored position");
     await page.locator("#separateBtn").tap();
@@ -68,8 +68,8 @@ try {
     await page.waitForTimeout(150);
     assert(await page.evaluate(() => {
       const model = window.__mzViewer.stage.active;
-      return model.edges.children.every((line, index) => line.matrixWorld.equals(model.parts[index].mesh.matrixWorld));
-    }), "edge lines follow exploded meshes");
+      return model.edges === null && model.parts.length === 11;
+    }), "exploding a mesh assembly does not introduce tessellation edges");
 
     const canvasBounds = await page.locator("#view").boundingBox();
     const pose = await page.evaluate(() => window.__mzViewer.stage.camera.matrixWorld.toArray());
@@ -87,13 +87,13 @@ try {
       const model = window.__mzViewer.stage.active;
       const mesh = model.parts[model.selectedPart].mesh;
       const source = model.appearance.byMesh.get(mesh).material;
-      return mesh.material === model.appearance.selectionMaterials.get(source);
+      return mesh.material === source && model.appearance.outlines.get(mesh)?.body === "selected";
     }), "selected part highlighted without changing siblings");
     await page.getByRole("button", { name: "隐藏 紧固件 3", exact: true }).tap();
     assert(await page.evaluate(() => {
       const model = window.__mzViewer.stage.active;
       const mesh = model.parts[model.selectedPart].mesh;
-      return !mesh.visible && model.edges.children.filter((line) => line.matrix === mesh.matrixWorld).every((line) => !line.visible);
+      return !mesh.visible && model.edges === null;
     }), "hidden part and its edges disappear together");
     await page.getByRole("button", { name: "定位 紧固件 3", exact: true }).tap();
     await page.locator("#isolatePartBtn").tap();
@@ -358,7 +358,7 @@ try {
     await page.locator("#sectionToggle").uncheck();
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#settingsPanel").isVisible(), false, "Escape closes modal");
-    assert(await page.evaluate(() => [...document.querySelectorAll(".tool-dock > .dock-btn, #openBtn, .brand")].every((element) => {
+    assert(await page.evaluate(() => [...document.querySelectorAll(".tool-dock > .dock-btn:not(:disabled), #openBtn, .brand")].every((element) => {
       const rect = element.getBoundingClientRect();
       return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 44 && rect.bottom <= innerHeight;
     })), "touch controls fit the viewport");

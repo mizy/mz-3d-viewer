@@ -13,9 +13,10 @@ export function cachedStep(key: string): CadBuffers | undefined {
 
 export function cacheStep(key: string, buffers: CadBuffers): void {
   const arrays = new Set<ArrayBufferLike>();
-  for (const { position, normal, index, faceRanges } of buffers.meshes) {
+  for (const { position, normal, index, faceRanges, colors } of buffers.meshes) {
     arrays.add(position.buffer);
     arrays.add(faceRanges.buffer);
+    if (colors) arrays.add(colors.buffer);
     if (normal !== null) arrays.add(normal.buffer);
     if (index !== null) arrays.add(index.buffer);
   }

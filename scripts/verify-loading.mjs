@@ -16,6 +16,11 @@ const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
 await page.addInitScript(() => {
+  window.frameWork = { callbacks: 0, submits: 0 };
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = callback => raf(time => { window.frameWork.callbacks++; callback(time); });
+  const submit = GPUQueue.prototype.submit;
+  GPUQueue.prototype.submit = function(...args) { window.frameWork.submits++; return submit.apply(this, args); };
   window.liveUrls = new Set();
   const create = URL.createObjectURL.bind(URL);
   const revoke = URL.revokeObjectURL.bind(URL);
@@ -97,14 +102,8 @@ try {
   await writeFile(binPath, Buffer.concat([binary, uv]));
   await open([gltfPath, binPath, sample("obj/cube-texture.png")]);
   await showOriginalMaterial();
-  await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible);
-  assert(await page.evaluate(() => {
-    const stage = window.__mzViewer.stage;
-    const [first, second] = stage.active.edges.children;
-    const worker = window.workers.at(-1);
-    return first.geometry === second.geometry && !first.matrix.equals(second.matrix) &&
-      worker.url.includes("edges.worker") && worker.messages === 1;
-  }), "two glTF mesh instances build one edge buffer and keep distinct transforms");
+  assert(await page.evaluate(() => window.__mzViewer.stage.active.edges === null &&
+    !window.workers.some(worker => worker.url.includes("edges.worker"))), "glTF skips CAD edge extraction");
   assert(await page.evaluate(() => window.__mzViewer.stage.active.appearance.surfaces.some(({ mesh }) => mesh.material.map?.image)), "glTF external PNG loaded");
   assert.equal(await page.evaluate(() => window.liveUrls.size), 0, "glTF releases its companion URLs");
   await page.evaluate(() => {
@@ -112,15 +111,10 @@ try {
     window.bitmapClosed = 0;
     const close = image.close.bind(image);
     image.close = () => { window.bitmapClosed++; close(); };
-    const edgeBuffer = window.__mzViewer.stage.active.edges.children[0].geometry;
-    window.edgeBufferDisposals = 0;
-    edgeBuffer.addEventListener("dispose", () => window.edgeBufferDisposals++);
   });
-  await page.locator("#styleBtn").click();
   await page.locator("#brandLink").click();
   assert.equal(await page.evaluate(() => window.bitmapClosed), 1, "glTF ImageBitmap released");
-  assert.equal(await page.evaluate(() => window.edgeBufferDisposals), 1, "shared edge buffer disposed once");
-  console.log("✓ glTF external BIN/PNG, one edge buffer for two instances, and resource disposal");
+  console.log("✓ glTF external BIN/PNG, shared geometry without synthetic edges, and resource disposal");
 
   // Keep the real CAD worker's engine download pending, then cancel without waiting for it.
   let releaseEngine;
@@ -139,75 +133,34 @@ try {
   await open(sample("stl/cube-10x10.stl"));
   console.log("✓ CAD cancellation terminates the worker and permits the next import immediately");
 
-  // A single 120k-triangle STL keeps the edge worker busy long enough to verify UI responsiveness.
-  await page.locator("#brandLink").click();
-  const triangleCount = 120000;
-  const stl = Buffer.alloc(84 + triangleCount * 50);
-  stl.writeUInt32LE(triangleCount, 80);
-  for (let i = 0; i < triangleCount; i++) {
-    const offset = 84 + i * 50;
-    stl.writeFloatLE(1, offset + 8);
-    stl.writeFloatLE(10, offset + 24);
-    stl.writeFloatLE(10, offset + 40);
-  }
-  const stlPath = path.join(fixtures, "large.stl");
-  await writeFile(stlPath, stl);
-  await open(stlPath);
-  const responsive = await page.evaluate(async () => {
-    const stage = window.__mzViewer.stage;
-    const bytes = stage.active.appearance.surfaces[0].mesh.geometry.attributes.position.array.byteLength;
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 10);
-    const first = stage.setDisplayStyle("edges");
-    const task = stage.active.edgeBuild;
-    const second = stage.setDisplayStyle("edges");
-    const shared = stage.active.edgeBuild === task;
-    await Promise.all([first, second]);
-    clearInterval(timer);
-    return { ticks, shared, intact: bytes === stage.active.appearance.surfaces[0].mesh.geometry.attributes.position.array.byteLength };
-  });
-  assert(responsive.shared && responsive.intact && responsive.ticks > 3, JSON.stringify(responsive));
   assert(await page.evaluate(async () => {
     const stage = window.__mzViewer.stage;
-    stage.setEdgeAngle(10);
-    const old = stage.setDisplayStyle("edges");
-    const task = stage.active.edgeBuild;
-    await stage.setDisplayStyle("solid");
-    await old;
-    return task.abort.signal.aborted && stage.active.edges === null && stage.active.edgeBuild === null;
-  }), "leaving edges cancels the pending calculation");
+    await stage.setDisplayStyle("edges");
+    return stage.active.edges === null && stage.active.edgeBuild === null;
+  }), "STL does not create a crease worker even if edges were requested");
+  await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("solid"));
+  await open(sample("step/conical-surface.step"));
   assert(await page.evaluate(async () => {
-    const stage = window.__mzViewer.stage;
-    const old = stage.setDisplayStyle("edges");
-    stage.setEdgeAngle(40);
-    await Promise.all([old, stage.setDisplayStyle("edges")]);
-    return stage.active.edgeAngleUsed === 40;
-  }), "rapid angle changes install only the latest edges");
-  await open(sample("stl/cube-10x10.stl"));
-  assert(await page.evaluate(async () => {
-    const stage = window.__mzViewer.stage;
-    stage.setEdgeAngle(30);
+    const stage = window.__mzViewer.stage, cad = stage.active;
     const pending = stage.setDisplayStyle("edges");
-    stage.removeModel(stage.modelList[0].id);
-    await pending;
-    return stage.modelList.length === 1 && stage.active.edges !== null;
-  }), "removing a pending model still builds edges for the remaining model");
-  assert(await page.evaluate(async () => {
-    const { stage } = window.__mzViewer;
-    const model = stage.active;
-    const edges = model.edges;
-    const previousXScale = edges.children[0].matrix.elements[0];
-    stage.setSourceUnit(model.id, "cm");
-    await window.__mzViewer.capture();
-    return model.edges === edges &&
-      Math.abs(edges.children[0].matrix.elements[0] / previousXScale - 10) < 1e-6;
-  }), "a source unit change moves the existing edge buffers with the model");
-  console.log(`✓ large single-mesh edge worker: ${responsive.ticks} UI ticks, shared task, cancellation and latest-angle result`);
-
+    await Promise.resolve(); // The preceding STL has no CAD edges.
+    const task = cad.edgeBuild;
+    const second = stage.setDisplayStyle("edges");
+    await stage.setDisplayStyle("solid");
+    await Promise.all([pending, second]);
+    return task?.abort.signal.aborted && cad.edges === null && cad.edgeBuild === null;
+  }), "changing styles cancels a pending CAD boundary build");
+  await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("edges"));
+  assert(await page.evaluate(() => {
+    const [stl, cad] = window.__mzViewer.stage.modelList;
+    return stl.edges === null && cad.edges.children.length > 0 &&
+      cad.edges.children.every((line, i) => line.matrixWorld === cad.parts[i].mesh.matrixWorld);
+  }), "mixed scenes draw boundaries on the CAD model only");
+  console.log("✓ CAD-only edges in mixed scenes and cancellation");
   await page.locator("#brandLink").click();
   await page.locator("#demoBtn").click();
   await openTool(page, "#entitiesBtn", "click");
-  await page.evaluate(() => { window.firstEntity = document.querySelector(".entity-name"); });
+  await page.evaluate(() => { window.firstEntity = [...document.querySelectorAll(".entity-name")].find(row => row.title === "轴心"); });
   await page.locator("#entitySearch").fill("轴心");
   await page.locator(".entity-name:visible").click();
   assert.equal(await page.locator(".entity-name:visible").count(), 1);
@@ -221,7 +174,9 @@ try {
     window.idleControllerUpdates = 0;
     controls.update = () => { window.idleControllerUpdates++; update(); };
   });
+  const idleWork = await page.evaluate(() => ({ ...window.frameWork }));
   await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.frameWork), idleWork, "no idle animation callbacks or WebGPU submissions");
   assert.equal(await page.evaluate(() => window.__mzViewer.stage.renderer.info.render.calls), calls, "idle scene does not redraw");
   assert.equal(await page.evaluate(() => window.idleControllerUpdates), 0, "idle viewer does not run camera updates");
   await page.keyboard.press("g");
@@ -229,6 +184,32 @@ try {
   await page.keyboard.press("g");
   const captures = await page.evaluate(() => Promise.all([window.__mzViewer.capture(), window.__mzViewer.capture()]));
   assert(captures.every((data) => data.startsWith("data:image/png")) && captures[0] === captures[1]);
+  // Scroll the render surface out of view in the same document. Changing a visible property
+  // must stay pending until an explicit capture or until the observer sees the canvas again.
+  await page.evaluate(() => { document.getElementById("view").style.transform = "translateY(150vh)"; });
+  await page.waitForTimeout(250);
+  const offscreen = await page.evaluate(() => ({ ...window.frameWork }));
+  await page.evaluate(() => window.__mzViewer.stage.setGridVisible(true));
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => window.frameWork), offscreen, "offscreen invalidation sleeps");
+  const captured = await page.evaluate(async () => {
+    const stage = window.__mzViewer.stage;
+    let frames = 0;
+    const prior = stage.onRender;
+    stage.onRender = () => { frames++; prior?.(); };
+    try {
+      const [a, b] = await Promise.all([stage.captureNextFrame(), stage.captureNextFrame()]);
+      return frames === 1 && a === b && a.startsWith("data:image/png");
+    } finally { stage.onRender = prior; }
+  });
+  assert(captured, "explicit offscreen captures share one frame");
+  const afterCapture = await page.evaluate(() => ({ ...window.frameWork }));
+  await page.evaluate(() => window.__mzViewer.stage.setGridVisible(false));
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => window.frameWork), afterCapture);
+  await page.evaluate(() => { document.getElementById("view").style.transform = ""; });
+  await page.waitForFunction(submits => window.frameWork.submits > submits, afterCapture.submits);
+  console.log("✓ idle CPU callbacks and GPU submissions stop; offscreen changes, explicit capture and return to view");
   await page.screenshot({ path: path.join(tmpdir(), "mz-3d-viewer-fixed.png") });
   console.log("✓ stable entity rows, idle rendering, redraw after changes and concurrent screenshots");
   assert.deepEqual(errors, [], "no browser errors");

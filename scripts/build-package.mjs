@@ -48,7 +48,7 @@ for (const file of OCCT_FILES) {
   await cp(path.join(occtSource, file), path.join(occtOut, file));
 }
 await mkdir(path.join(occtOut, "source"), { recursive: true });
-for (const file of ["build.sh", "prepare.py", "prepare-threads.py", "viewer-export.hpp", "large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch"]) {
+for (const file of ["build.sh", "prepare.py", "prepare-threads.py", "viewer-export.hpp", "large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch", "surface-colors.patch", "assembly-tree.patch", "assembly-paths.hpp"]) {
   await cp(path.join(root, "scripts", "occt", file), path.join(occtOut, "source", file));
 }
 

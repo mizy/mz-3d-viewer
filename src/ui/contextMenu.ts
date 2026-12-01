@@ -2,6 +2,7 @@ import type { DisplayStyle } from "../renderer/geometry/appearance";
 import type { Stage } from "../viewer/stage";
 
 export type ContextMenuActions = Readonly<{
+  activateModel: (modelId: string) => void;
   fitAll: () => void;
   fitPart: (index: number) => void;
   hidePart: (index: number) => void;
@@ -12,7 +13,12 @@ export type ContextMenuActions = Readonly<{
   setStyle: (style: DisplayStyle) => void;
 }>;
 
-type MenuItem = Readonly<{ label: string; run: () => void }> | "separator";
+export type MenuItem = Readonly<{ label: string; run: () => void }> | "separator";
+
+type MenuRequest = {
+  x: number; y: number; title: string; items: readonly MenuItem[]; origin: HTMLElement; styles?: boolean;
+};
+export type PresentMenu = (request: MenuRequest) => void;
 
 const STYLES: readonly { style: DisplayStyle; label: string }[] = [
   { style: "edges", label: "边线" },
@@ -32,9 +38,9 @@ const PAN_TOLERANCE_PX = 4;
  * pans the camera; a drag has to stay a drag. `contextmenu` is still cancelled so the browser's
  * own menu never covers it.
  */
-export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actions: ContextMenuActions): () => void {
-  const menu = document.getElementById("contextMenu");
-  if (menu === null) return () => {};
+export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actions: ContextMenuActions) {
+  const menu = document.getElementById("contextMenu")!;
+  let returnFocus: HTMLElement = canvas;
 
   let token = 0;
   let pressed: { x: number; y: number } | null = null;
@@ -42,8 +48,8 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   function close(): void {
     token += 1;
     pressed = null;
-    menu!.hidden = true;
-    menu!.replaceChildren();
+    menu.hidden = true;
+    menu.replaceChildren();
   }
 
   function open(clientX: number, clientY: number): void {
@@ -52,26 +58,27 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   }
 
   async function build(clientX: number, clientY: number, request: number): Promise<void> {
-    const hit = await stage.pick(clientX, clientY);
+    const hit = await stage.pick(clientX, clientY, { partAtClick: true });
     if (request !== token || stage.modelList.length === 0) return;
-    const active = stage.active;
-    const ownPart = hit !== null && active !== null && hit.modelId === active.id ? hit.partIndex : null;
-    const partIndex = ownPart !== null && ownPart >= 0 ? ownPart : null;
-
-    menu!.replaceChildren();
-    const title = document.createElement("div");
-    title.className = "context-menu-title";
-    title.textContent = describeTarget(hit, partIndex);
-    menu!.append(title);
-
+    const model = hit ? stage.modelList.find(model => model.id === hit.modelId) : stage.active;
+    const partIndex = hit?.partIndex ?? model?.selectedPart ?? null;
+    const pointedPart = hit && model?.parts[hit.partIndex];
+    const title = hit && pointedPart ? pointedPart.mesh.name || `部件 ${hit.partIndex + 1}` : "空白处";
+    function partAction(action: (index: number) => void) {
+      return () => {
+        if (partIndex === null || !model?.parts[partIndex] || !stage.modelList.includes(model)) return;
+        if (stage.active !== model) actions.activateModel(model.id);
+        action(partIndex);
+      };
+    }
     const items: MenuItem[] = [{ label: "适应视图", run: actions.fitAll }];
-    if (partIndex !== null) {
-      items.push({ label: "适应此部件", run: () => actions.fitPart(partIndex) });
+    if (pointedPart) {
+      items.push({ label: "适应此部件", run: partAction(actions.fitPart) });
     }
     items.push("separator");
-    if (partIndex !== null) {
-      items.push({ label: "隐藏此部件", run: () => actions.hidePart(partIndex) });
-      items.push({ label: "只显示此部件", run: () => actions.isolatePart(partIndex) });
+    if (partIndex !== null && model?.parts[partIndex]) {
+      items.push({ label: hit ? "隐藏此部件" : "隐藏选中", run: partAction(actions.hidePart) });
+      items.push({ label: hit ? "只显示此部件" : "只显示选中", run: partAction(actions.isolatePart) });
     }
     if (hit !== null) {
       const modelId = hit.modelId;
@@ -81,30 +88,30 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     items.push("separator");
     items.push({ label: "重置视图（等轴测）", run: actions.resetView });
 
-    for (const item of items) {
-      menu!.append(item === "separator" ? separator() : itemButton(item.label, item.run));
-    }
-    menu!.append(styleRow(actions.setStyle));
-
-    menu!.hidden = false;
-    menu!.style.left = "0px";
-    menu!.style.top = "0px";
-    const bounds = menu!.getBoundingClientRect();
-    const left = Math.max(8, Math.min(clientX, window.innerWidth - bounds.width - 8));
-    const top = Math.max(8, Math.min(clientY, window.innerHeight - bounds.height - 8));
-    menu!.style.left = `${Math.round(left)}px`;
-    menu!.style.top = `${Math.round(top)}px`;
-    menu!.querySelector<HTMLButtonElement>(".context-menu-item")?.focus({ preventScroll: true });
+    present({ x: clientX, y: clientY, title, items, origin: canvas, styles: true });
   }
 
-  function describeTarget(hit: { modelId: string; partIndex: number } | null, partIndex: number | null): string {
-    const active = stage.active;
-    if (hit === null) return "空白处";
-    if (partIndex !== null && active !== null) {
-      const name = active.parts[partIndex]?.mesh.name.trim();
-      return name && name.length > 0 ? name : `部件 ${partIndex + 1}`;
+  function present({ x, y, title: name, items, origin, styles }: MenuRequest): void {
+    close();
+    returnFocus = origin;
+    const title = document.createElement("div");
+    title.className = "context-menu-title";
+    title.textContent = name;
+    menu.append(title);
+    for (const item of items) {
+      menu.append(item === "separator" ? separator() : itemButton(item.label, item.run));
     }
-    return stage.modelList.find((model) => model.id === hit.modelId)?.name ?? "模型";
+    if (styles) menu.append(styleRow(actions.setStyle));
+
+    menu.hidden = false;
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const bounds = menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.querySelector<HTMLButtonElement>(".context-menu-item")?.focus({ preventScroll: true });
   }
 
   function separator(): HTMLElement {
@@ -122,6 +129,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     button.addEventListener("click", () => {
       close();
       run();
+      if (returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
     });
     return button;
   }
@@ -135,6 +143,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = entry.label;
+      button.disabled = entry.style === "edges" && !stage.hasCadEdges;
       button.setAttribute("aria-pressed", String(stage.style === entry.style));
       button.addEventListener("click", () => {
         close();
@@ -146,8 +155,8 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   }
 
   function onPointerDown(event: PointerEvent): void {
-    if (!menu!.hidden && !menu!.contains(event.target as Node)) close();
-    pressed = event.button === 2 ? { x: event.clientX, y: event.clientY } : null;
+    if (!menu.contains(event.target as Node)) close();
+    pressed = event.button === 2 && event.target === canvas ? { x: event.clientX, y: event.clientY } : null;
   }
 
   function onPointerUp(event: PointerEvent): void {
@@ -165,16 +174,16 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (menu!.hidden) return;
+    if (menu.hidden) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
-      canvas.focus({ preventScroll: true });
+      returnFocus.focus({ preventScroll: true });
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
-    const buttons = [...menu!.querySelectorAll<HTMLButtonElement>("button")];
+    const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === "Home" ? 0
       : event.key === "End" ? buttons.length - 1
@@ -193,7 +202,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   canvas.addEventListener("wheel", close, { passive: true });
   menu.addEventListener("contextmenu", onContextMenu);
 
-  return () => {
+  function dispose() {
     close();
     canvas.removeEventListener("contextmenu", onContextMenu);
     window.removeEventListener("pointerdown", onPointerDown, true);
@@ -203,5 +212,6 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     window.removeEventListener("blur", close);
     canvas.removeEventListener("wheel", close);
     menu.removeEventListener("contextmenu", onContextMenu);
-  };
+  }
+  return { present, dispose };
 }

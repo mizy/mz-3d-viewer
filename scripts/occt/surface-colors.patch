@@ -1,0 +1,191 @@
+--- a/occt-import-js/src/importer-xcaf.cpp
++++ b/occt-import-js/src/importer-xcaf.cpp
+@@ -13,6 +13,8 @@
+ #include <Quantity_Color.hxx>
+ #include <BRep_Tool.hxx>
+ #include <XCAFDoc_DocumentTool.hxx>
++#include <XCAFPrs.hxx>
++#include <TopoDS_Iterator.hxx>
+ 
+ static std::string GetLabelNameNoRef (const TDF_Label& label)
+ {
+@@ -52,7 +54,6 @@
+ {
+     static const std::vector<XCAFDoc_ColorType> colorTypes = {
+         XCAFDoc_ColorSurf,
+-        XCAFDoc_ColorCurv,
+         XCAFDoc_ColorGen
+     };
+ 
+@@ -97,25 +98,55 @@
+     return shapeTool->GetShape (label, tmpShape) && shapeTool->IsFree (label);
+ }
+ 
++// Collect located occurrence and subshape styles once for this mesh node. Inherit
++// compound/solid/shell colors down to faces without searching the XCAF tree per triangle.
++class SurfaceColors
++{
++public:
++    SurfaceColors (const TDF_Label& label, const TopoDS_Shape& shape)
++    {
++        XCAFPrs_IndexedDataMapOfShapeStyle styles;
++        XCAFPrs::CollectStyleSettings (label, TopLoc_Location (), styles);
++        if (!styles.IsEmpty ()) Index (shape, styles, nullptr);
++    }
++
++    bool Find (const TopoDS_Shape& shape, Color& color) const
++    {
++        const Color* found = colors.Seek (shape);
++        if (found == nullptr) return false;
++        color = *found;
++        return true;
++    }
++
++private:
++    void Index (const TopoDS_Shape& shape, const XCAFPrs_IndexedDataMapOfShapeStyle& styles,
++                const Color* inherited)
++    {
++        const XCAFPrs_Style* style = styles.Seek (shape);
++        Color own;
++        if (style != nullptr && style->IsSetColorSurf ()) {
++            const Quantity_Color& rgb = style->GetColorSurf ();
++            own = Color (rgb.Red (), rgb.Green (), rgb.Blue ());
++            inherited = &own;
++        }
++        if (inherited != nullptr) colors.Bind (shape, *inherited);
++        if (shape.ShapeType () >= TopAbs_FACE) return;
++        for (TopoDS_Iterator it (shape); it.More (); it.Next ()) Index (it.Value (), styles, inherited);
++    }
++
++    NCollection_DataMap<TopoDS_Shape, Color, TopTools_ShapeMapHasher> colors;
++};
++
+ class XcafFace : public OcctFace
+ {
+ public:
+-    XcafFace (const TopoDS_Face& face, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool) :
+-        OcctFace (face),
+-        shapeTool (shapeTool),
+-        colorTool (colorTool)
+-    {
+-
+-    }
+-
+-    virtual bool GetColor (Color& color) const override
+-    {
+-        return GetShapeColor ((const TopoDS_Shape&) face, shapeTool, colorTool, color);
+-    }
+-
+-private:
+-    const Handle (XCAFDoc_ShapeTool)& shapeTool;
+-    const Handle (XCAFDoc_ColorTool)& colorTool;
++    XcafFace (const TopoDS_Face& face, const SurfaceColors& colors) :
++        OcctFace (face), colors (colors) {}
++
++    virtual bool GetColor (Color& color) const override { return colors.Find (face, color); }
++
++private:
++    const SurfaceColors& colors;
+ };
+ 
+ // The XCAF document is complete when export starts. Index its component labels
+@@ -158,11 +189,11 @@
+ class XcafShapeMesh : public Mesh
+ {
+ public:
+-    XcafShapeMesh (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, AssemblyLabels* labels) :
++    XcafShapeMesh (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, AssemblyLabels* labels, const SurfaceColors& colors) :
+         Mesh (),
+         shape (shape),
+         shapeTool (shapeTool),
+-        colorTool (colorTool), labels (labels)
++        colorTool (colorTool), labels (labels), colors (colors)
+     {
+ 
+     }
+@@ -175,6 +206,7 @@
+ 
+     virtual bool GetColor (Color& color) const override
+     {
++        if (colors.Find (shape, color)) return true;
+         if (labels) return !Label ().IsNull () && GetLabelColor (label, shapeTool, colorTool, color);
+         return GetShapeColor (shape, shapeTool, colorTool, color);
+     }
+@@ -183,7 +215,7 @@
+     {
+         for (TopExp_Explorer ex (shape, TopAbs_FACE); ex.More (); ex.Next ()) {
+             const TopoDS_Face& face = TopoDS::Face (ex.Current ());
+-            XcafFace outputFace (face, shapeTool, colorTool);
++            XcafFace outputFace (face, colors);
+             onFace (outputFace);
+         }
+     }
+@@ -198,6 +230,7 @@
+         return label;
+     }
+ 
++    const SurfaceColors& colors;
+     AssemblyLabels* labels;
+     mutable bool lookedUp = false;
+     mutable TDF_Label label;
+@@ -209,11 +242,10 @@
+ class XcafStandaloneFacesMesh : public Mesh
+ {
+ public:
+-    XcafStandaloneFacesMesh (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool) :
++    XcafStandaloneFacesMesh (const TopoDS_Shape& shape, const SurfaceColors& colors) :
+         Mesh (),
+         shape (shape),
+-        shapeTool (shapeTool),
+-        colorTool (colorTool)
++        colors (colors)
+     {
+ 
+     }
+@@ -238,15 +270,14 @@
+     {
+         for (TopExp_Explorer ex (shape, TopAbs_FACE, TopAbs_SHELL); ex.More (); ex.Next ()) {
+             const TopoDS_Face& face = TopoDS::Face (ex.Current ());
+-            XcafFace outputFace (face, shapeTool, colorTool);
++            XcafFace outputFace (face, colors);
+             onFace (outputFace);
+         }
+     }
+ 
+ private:
+     const TopoDS_Shape& shape;
+-    const Handle (XCAFDoc_ShapeTool)& shapeTool;
+-    const Handle (XCAFDoc_ColorTool)& colorTool;
++    const SurfaceColors& colors;
+ };
+ 
+ // For a large assembly, bound the temporary BRepMesh working set to one solid or shell.
+@@ -372,11 +403,12 @@
+ private:
+     void EnumerateShapeMeshes (const TopoDS_Shape& shape, const std::function<void (const Mesh&)>& onMesh) const
+     {
++        const SurfaceColors colors (label, shape);
+         // Enumerate solids
+         for (TopExp_Explorer ex (shape, TopAbs_SOLID); ex.More (); ex.Next ()) {
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+-            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr);
++            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr, colors);
+             onMesh (outputShapeMesh);
+         }
+ 
+@@ -384,12 +416,12 @@
+         for (TopExp_Explorer ex (shape, TopAbs_SHELL, TopAbs_SOLID); ex.More (); ex.Next ()) {
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+-            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr);
++            XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr, colors);
+             onMesh (outputShapeMesh);
+         }
+ 
+         // Create a mesh from faces that are not part of a shell
+-        XcafStandaloneFacesMesh standaloneFacesMesh (shape, shapeTool, colorTool);
++        XcafStandaloneFacesMesh standaloneFacesMesh (shape, colors);
+         if (standaloneFacesMesh.HasFaces ()) {
+             if (partTessellation != nullptr) partTessellation->MeshFreeFaces (shape);
+             onMesh (standaloneFacesMesh);

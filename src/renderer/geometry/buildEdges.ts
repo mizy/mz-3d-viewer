@@ -3,13 +3,13 @@ import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { disposeObject } from "../frames/dispose";
 import { cadFaceSpans } from "./cadFaces";
+import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
 import type { EdgeGroups, EdgeRequest, EdgeResponse, EdgeSegments } from "./protocol";
 
 /** Dark enough to read on the grey default material, light enough not to vanish on dark presets. */
 const EDGE_COLOR = 0x2b3644;
 
 export type EdgeOptions = Readonly<{
-  angle: number;
   /**
    * Line width in CSS pixels. `Line2NodeMaterial` divides the offset by
    * `viewport.w / renderer.getPixelRatio()`, so it already accounts for the device pixel ratio —
@@ -20,7 +20,7 @@ export type EdgeOptions = Readonly<{
   onProgress?: (done: number, total: number) => void;
 }>;
 
-function copyGeometry(geometry: THREE.BufferGeometry, angle: number): EdgeRequest {
+function copyGeometry(geometry: THREE.BufferGeometry): EdgeRequest {
   const attribute = geometry.getAttribute("position");
   const positions = new Float32Array(attribute.count * 3);
   if (attribute instanceof THREE.BufferAttribute && attribute.itemSize === 3 && !attribute.normalized) {
@@ -34,7 +34,7 @@ function copyGeometry(geometry: THREE.BufferGeometry, angle: number): EdgeReques
   }
   const index = geometry.index?.array;
   const indices = index === undefined ? null : index instanceof Uint16Array ? new Uint16Array(index) : new Uint32Array(index);
-  return { positions, indices, angle, faces: cadFaceSpans(geometry) ?? [] };
+  return { positions, indices, faces: cadFaceSpans(geometry) ?? [] };
 }
 
 function requestEdges(worker: Worker, input: EdgeRequest, signal: AbortSignal): Promise<EdgeSegments> {
@@ -77,8 +77,8 @@ export function createEdgeMaterial(width: number, color = EDGE_COLOR): THREE.Lin
     alphaToCoverage: true
   });
   material.polygonOffset = true;
-  material.polygonOffsetFactor = -2;
-  material.polygonOffsetUnits = -4;
+  // A slope-scaled bias can pull recessed edges through a thin cover at oblique angles.
+  material.polygonOffsetUnits = -2;
   return material;
 }
 
@@ -103,19 +103,43 @@ export function sameEdge(first: EdgeHit | null, second: EdgeHit | null): boolean
   return first?.line === second?.line && first?.start === second?.start;
 }
 
+export type PackedCadEdges = { positions: Float32Array; members: LineSegments2[] };
+
 /** @entry Compute each shared geometry once and keep a live transform per mesh instance. */
-export async function createEdges(root: THREE.Object3D, options: EdgeOptions): Promise<THREE.Group> {
+export async function createEdges(root: THREE.Object3D, options: EdgeOptions): Promise<{ group: THREE.Group; packed: PackedCadEdges | null }> {
   const { width, signal } = options;
   signal.throwIfAborted();
   const meshes: THREE.Mesh[] = [];
-  root.traverse((node) => { if ((node as THREE.Mesh).isMesh) meshes.push(node as THREE.Mesh); });
+  root.traverse((node) => { if (node instanceof THREE.Mesh && cadFaceSpans(node.geometry)?.length) meshes.push(node); });
   const group = new THREE.Group();
   group.matrixAutoUpdate = false;
-  if (meshes.length === 0) return group;
+  if (meshes.length === 0) return { group, packed: null };
   const material = createEdgeMaterial(width);
+  const depthMaterials = new CadDepthMaterials();
   const buffers = new Map<THREE.BufferGeometry, LineSegmentsGeometry | null>();
   try {
     const results = await computeEdges(meshes, options);
+    // STEP assembly parts use root-local coordinates. Both the display batch and the exact
+    // per-part pick proxies can borrow views into one immutable segment buffer.
+    let packed: PackedCadEdges | null = null;
+    const regular = meshes.filter(mesh => !cadLayerDepth(mesh));
+    if (regular.length >= 64 && meshes.length === results.size && regular.every(mesh => mesh.parent === root)) {
+      const geometries = regular.map(mesh => mesh.geometry);
+      let length = 0;
+      for (const geometry of geometries) length += results.get(geometry)!.positions.length;
+      if (length) {
+        const positions = new Float32Array(length);
+        packed = { positions, members: [] };
+        let offset = 0;
+        for (const geometry of geometries) {
+          const result = results.get(geometry)!;
+          const end = offset + result.positions.length;
+          positions.set(result.positions, offset);
+          results.set(geometry, { ...result, positions: positions.subarray(offset, end) });
+          offset = end;
+        }
+      }
+    }
     for (const mesh of meshes) {
       signal.throwIfAborted();
       let buffer = buffers.get(mesh.geometry);
@@ -131,7 +155,10 @@ export async function createEdges(root: THREE.Object3D, options: EdgeOptions): P
         buffers.set(mesh.geometry, buffer);
       }
       if (buffer !== null) {
-        const lines = new LineSegments2(buffer, material);
+        const units = cadLayerDepth(mesh);
+        const lines = new LineSegments2(buffer, depthMaterials.get(material, units));
+        if (!units) packed?.members.push(lines);
+        lines.renderOrder = 1;
         sourceMeshes.set(lines, mesh);
         // The line shares the mesh's matrix instances, so exploded parts carry their edges along
         // without anything being rebuilt or re-uploaded.
@@ -142,16 +169,16 @@ export async function createEdges(root: THREE.Object3D, options: EdgeOptions): P
         group.add(lines);
       }
     }
-    return group;
+    return { group, packed };
   } catch (error) {
     disposeObject(group);
     throw error;
   } finally {
-    if (group.children.length === 0) material.dispose();
+    if (!group.children.some(line => line instanceof LineSegments2 && line.material === material)) material.dispose();
   }
 }
 
-async function computeEdges(meshes: readonly THREE.Mesh[], { angle, signal, onProgress }: EdgeOptions):
+async function computeEdges(meshes: readonly THREE.Mesh[], { signal, onProgress }: EdgeOptions):
   Promise<Map<THREE.BufferGeometry, EdgeSegments>> {
   const counts = new Map<THREE.BufferGeometry, number>();
   for (const { geometry } of meshes) counts.set(geometry, (counts.get(geometry) ?? 0) + 1);
@@ -169,7 +196,7 @@ async function computeEdges(meshes: readonly THREE.Mesh[], { angle, signal, onPr
     await Promise.all(workers.map(async (worker) => {
       for (const [geometry, instances] of sharedQueue) {
         workSignal.throwIfAborted();
-        results.set(geometry, await requestEdges(worker, copyGeometry(geometry, angle), workSignal));
+        results.set(geometry, await requestEdges(worker, copyGeometry(geometry), workSignal));
         done += instances;
         onProgress?.(done, meshes.length);
       }

@@ -19,11 +19,13 @@
 数据管理  data/
 ├── 元数据与索引  catalog/
 │   ├── dataset.ts、units.ts：模型目录、源网格统计与单位换算
+│   ├── assembly.ts：按源实例路径建立装配树，保留网格及拾取索引
 │   ├── fields.ts：压力的节点或单元关联、单位与值域
 │   └── modelStore.ts：数据集注册、激活与移除
 ├── 数值数据  arrays/
 │   ├── surface.ts：坐标、法线、索引、压力值及关联位置
-│   └── cadFaces.ts：原始 CAD 面区间解码与查找
+│   ├── cadFaces.ts：原始 CAD 面区间解码与查找
+│   └── cadLayers.ts：从网格边界识别共面的 CAD 薄板饰件
 └── 生命周期  lifecycle/
     └── cadCache.ts：按内容和精度复用本标签页的网格缓冲
 
@@ -31,8 +33,9 @@
 ├── 几何绘制  geometry/
 │   ├── surfaceAdapter.ts、importedSurfaces.ts：CPU 部件与渲染树的适配
 │   ├── cadBatches.ts：流式装配批次移交
+│   ├── cadLayerDepth.ts：为共面饰件统一表面、边线和拾取的深度顺序
 │   ├── appearance.ts、materials.ts、environment.ts、inspectionLighting.ts：材质与光照
-│   ├── buildEdges.ts、cadEdges.ts、edges.worker.ts、protocol.ts：边线提取与共享
+│   ├── buildEdges.ts、cadEdges.ts、edges.worker.ts、protocol.ts：CAD 面边界提取与共享
 │   ├── explode.ts、edgeHighlight.ts：部件变换与边线高亮
 │   ├── surfacePicker.ts、pickScene.ts、pickPass.ts、surfaceHit.ts、cadFaces.ts：GPU 命中与面解析
 │   └── cadSurfaceBatches.ts：成员掩码管理批内显隐，高亮保留原始部件和面区间
@@ -46,7 +49,8 @@
 交互  interaction/
 ├── 视图操作  navigation/
 │   ├── navigationInput.ts、pivotGizmo.ts：导航输入与旋转中心反馈
-│   └── cameraNavigation.ts、controller.ts：取景、投影、相机过渡及控制器适配
+│   ├── cameraNavigation.ts、controller.ts：取景、投影、相机过渡及控制器适配
+│   └── viewDepthBounds.ts：用视锥侧面裁剪模型包围盒，计算当前视口的近远深度
 ├── 拾取与选择  picking/
 │   └── canvasSelection.ts、inspectionHover.ts、selection.ts：点击、悬停与实体选择状态
 └── 测量与探查  inspection/

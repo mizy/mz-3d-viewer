@@ -3,7 +3,11 @@ import { PickScene } from "./pickScene";
 import { PickPass } from "./pickPass";
 import { resolveSurfaceHit, type SurfaceHit } from "./surfaceHit";
 import { edgeAt } from "./buildEdges";
-export type PickOptions = Readonly<{ snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean }>;
+export type PickOptions = Readonly<{
+  snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean;
+  /** Keep the body hit at click time if navigation moves the camera during GPU readback. */
+  partAtClick?: boolean;
+}>;
 type PickView = {
   camera(): THREE.Camera;
   pixelRatio(): number;
@@ -45,6 +49,7 @@ export class SurfacePicker {
       camera, ndcX, ndcY, version, snap: options.snap, triangle: options.triangle === true || (faceMode && options.exact !== true),
       pixelRatio: this.view.pixelRatio(),
       edges: faceMode && this.view.showEdges(),
+      partAtClick: options.partAtClick === true && !options.exact && !options.snap && !options.triangle && !faceMode,
       prepare: (edges, lineScale) => this.scene.sync(this.view.planes(), edges, lineScale)
     });
     if (sample === null || version !== this.version || camera !== this.view.camera()) return null;

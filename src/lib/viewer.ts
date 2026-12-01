@@ -13,7 +13,7 @@ export type ViewerOptions = Readonly<{
   quality?: CadQuality;
   /** Canvas clear colour. Defaults to the app's near-black. */
   background?: number;
-  /** Start with the edge overlay on (default true). */
+  /** Show available CAD face boundaries on load (default true). */
   edges?: boolean;
   /** Viewport quality during motion. Defaults to adaptive navigation. */
   graphicsMode?: GraphicsMode;

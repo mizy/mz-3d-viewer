@@ -1,3 +1,5 @@
+import { inAssembly } from "../data/catalog/assembly";
+import { cadFaceSpans } from "../renderer/geometry/cadFaces";
 import { millimetersPerUnit, type MeasurementUnit } from "../data/catalog/units";
 import type { SurfaceAnchor } from "../interaction/inspection/measurement";
 import { SceneSelection, type PickMode } from "../interaction/picking/selection";
@@ -23,6 +25,7 @@ import { SurfacePicker, type PickOptions } from "../renderer/geometry/surfacePic
 import { FrameLoop, type GraphicsFrame } from "../renderer/frames/frameLoop";
 import { createInspectionLighting } from "../renderer/geometry/inspectionLighting";
 import type { GraphicsMode } from "../renderer/frames/navigationQuality";
+import { bindCadLayerDepth } from "../renderer/geometry/cadLayerDepth";
 import { takeCadBatches } from "../renderer/geometry/cadBatches";
 import { ViewportRenderer } from "../renderer/frames/viewportRenderer";
 export type { DisplayStyle } from "../renderer/geometry/appearance";
@@ -55,7 +58,9 @@ export type ModelHandle = {
   box: THREE.Box3;
   stats: ModelStats;
   edges: THREE.Group | null;
+  /** @deprecated CAD boundaries do not use a crease-angle threshold. */
   edgeAngleUsed: number | null;
+  hasCadEdges: boolean;
   edgeBuild: { abort: AbortController; promise: Promise<void> } | null;
   parts: ExplodePart[];
   appearance: ModelAppearance;
@@ -83,6 +88,8 @@ export class Stage {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly grid: THREE.GridHelper;
+  private readonly depthBounds: THREE.Box3[] = [];
+  private readonly gridBounds = new THREE.Box3();
   /** Reflections: without these, glass and bare metal have nothing to mirror. */
   private readonly environment = createStudioEnvironment();
   private readonly lighting = createInspectionLighting();
@@ -91,7 +98,7 @@ export class Stage {
   private readonly clippingGroup = new THREE.ClippingGroup();
   private readonly modelEdges = new THREE.Group();
   private readonly viewport: ViewportRenderer;
-  private readonly isolatedImports = new WeakSet<ModelHandle>();
+  private readonly importVisibility = new WeakMap<ModelHandle, Map<string, boolean>>();
   private readonly models: ModelHandle[] = [];
   private readonly store = new ModelStore();
   private readonly selection = new SceneSelection<EdgeHit>(sameEdge, (id) => {
@@ -103,7 +110,7 @@ export class Stage {
     const mesh = hover && this.find(hover.modelId)?.parts[hover.partIndex]?.mesh;
     return hover && mesh ? { ...hover, mesh } : null;
   }
-  private readonly hoveredEdge = new EdgeHighlight(this.clippingGroup, 0xffb84d, 4);
+  private readonly hoveredEdge = new EdgeHighlight(this.clippingGroup, 0xffb733, 2.5);
   private readonly selectedEdges = new Map<string, EdgeHighlight>();
   private displayStyle: DisplayStyle = "edges";
   private sectionCuts: readonly SectionCut[] = [];
@@ -139,6 +146,7 @@ export class Stage {
     this.scene.add(...this.lighting.lights);
 
     this.grid = new THREE.GridHelper(400, 40, 0x28413c, 0x19272a);
+    this.grid.geometry.computeBoundingBox();
     this.scene.add(this.grid);
     this.scene.add(this.clippingGroup);
     this.clippingGroup.add(this.modelEdges);
@@ -174,6 +182,7 @@ export class Stage {
     const data = parsed.data ?? importedSurfaceData(parsed);
     const id = this.store.add(data);
     const selected = this.selection.register(id);
+    const sourceAppearance = ["step", "iges", "brep", "vtp"].includes(parsed.format);
     const handle: ModelHandle = {
       data,
       loading,
@@ -186,10 +195,10 @@ export class Stage {
       box: new THREE.Box3(),
       stats: { vertices: 0, triangles: 0, bytes: 0, size: new THREE.Vector3() },
       edges: null,
-      edgeAngleUsed: null,
+      edgeAngleUsed: null, hasCadEdges: false,
       edgeBuild: null,
       parts: [],
-      appearance: createAppearance(parsed.root, this.lighting.surfaceColor),
+      appearance: createAppearance(parsed.root, this.lighting.surfaceColor, sourceAppearance ? "original" : "gray"),
       get selectedPart() { return selected.current?.partIndex ?? null; },
       get selectedFace() { return selected.current?.face ?? null; },
       get selectedEdge() { return selected.current?.edge ?? null; },
@@ -197,11 +206,12 @@ export class Stage {
       explodeTarget: null,
       explodeTransition: null
     };
-    if (parsed.format === "vtp") setMaterialPreset(handle.appearance, "original", this.lighting.surfaceColor);
     this.clippingGroup.add(handle.root);
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
+    handle.hasCadEdges = handle.parts.some(({ mesh }) => cadFaceSpans(mesh.geometry) !== null);
     this.attachCadBatches(handle);
+    if (!loading && handle.hasCadEdges) bindCadLayerDepth(handle.data.parts, handle.parts);
     this.models.push(handle);
     this.setActive(handle.id);
     this.updateAppearance(handle);
@@ -211,12 +221,21 @@ export class Stage {
 
   /** Register appended parts on the same model, preserving every previous pick and anchor. */
   appendCadParts(handle: ModelHandle, meshes: readonly THREE.Mesh[]): void {
-    for (const mesh of meshes) {
-      if (this.isolatedImports.has(handle)) mesh.visible = false;
+    const rules = this.importVisibility.get(handle);
+    for (const [offset, mesh] of meshes.entries()) {
+      if (rules) {
+        let key = "";
+        mesh.visible = rules.get(key) ?? true;
+        for (const entry of handle.data.parts[handle.parts.length + offset]?.assemblyPath ?? []) {
+          key += "/" + entry.id;
+          mesh.visible = rules.get(key) ?? mesh.visible;
+        }
+      }
       const surface = { mesh, material: mesh.material };
       handle.appearance.surfaces.push(surface);
       handle.appearance.byMesh.set(mesh, surface);
     }
+    handle.hasCadEdges ||= meshes.some(mesh => cadFaceSpans(mesh.geometry) !== null);
     handle.appearance.applied = null;
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
@@ -228,7 +247,12 @@ export class Stage {
 
   finishCadImport(handle: ModelHandle): void {
     handle.loading = false;
-    this.isolatedImports.delete(handle);
+    this.importVisibility.delete(handle);
+    if (handle.hasCadEdges && bindCadLayerDepth(handle.data.parts, handle.parts)) {
+      handle.appearance.applied = null;
+      this.updateAppearance(handle);
+      this.invalidatePick();
+    }
     this.invalidate();
   }
 
@@ -439,6 +463,7 @@ export class Stage {
   /** @entry Resolve part, CAD face and optional surface point from the WebGPU pick buffer. */
   async pick(clientX: number, clientY: number, options: PickOptions = {}): Promise<SurfaceHit | null> {
     if (this.models.length === 0) return null;
+    this.syncDepthRange();
     return this.picker.pick(clientX, clientY, options);
   }
 
@@ -473,7 +498,33 @@ export class Stage {
   setPartVisible(index: number, visible: boolean): void {
     const handle = this.active;
     if (!handle?.parts[index]) return;
-    handle.parts[index].mesh.visible = visible;
+    this.changePartVisibility(handle, [index], visible);
+  }
+
+  /** @entry Toggle one source occurrence and its descendants, including parts still streaming. */
+  setAssemblyVisible(path: readonly number[], visible: boolean): void {
+    const handle = this.active;
+    if (!handle || !path.length) return;
+    const indices: number[] = [];
+    for (const [i, part] of handle.data.parts.entries()) if (inAssembly(part, path)) indices.push(i);
+    if (!indices.length) return;
+    this.changePartVisibility(handle, indices, visible);
+    if (handle.loading) {
+      const key = "/" + path.join("/");
+      const rules = this.importVisibility.get(handle) ?? new Map<string, boolean>();
+      for (const child of rules.keys()) if (child.startsWith(key + "/")) rules.delete(child);
+      rules.set(key, visible);
+      this.importVisibility.set(handle, rules);
+    }
+  }
+
+  private changePartVisibility(handle: ModelHandle, indices: readonly number[], visible: boolean): void {
+    if (visible && !handle.root.visible) {
+      for (const part of handle.parts) part.mesh.visible = false;
+      if (handle.loading) this.importVisibility.set(handle, new Map([["", false]]));
+      this.setVisible(handle.id, true);
+    }
+    for (const index of indices) handle.parts[index].mesh.visible = visible;
     if (!visible) this.setHoveredSurface(null);
     this.invalidate();
     this.invalidatePick();
@@ -483,7 +534,7 @@ export class Stage {
   isolatePart(index: number): void {
     const handle = this.active;
     if (!handle?.parts[index]) return;
-    if (handle.loading) this.isolatedImports.add(handle);
+    if (handle.loading) this.importVisibility.set(handle, new Map([["", false]]));
     this.setHoveredSurface(null);
     this.setVisible(handle.id, true);
     handle.parts.forEach((part, partIndex) => { part.mesh.visible = partIndex === index; });
@@ -505,7 +556,7 @@ export class Stage {
   }
 
   private showModelParts(handle: ModelHandle): void {
-    this.isolatedImports.delete(handle);
+    this.importVisibility.delete(handle);
     this.setVisible(handle.id, true);
     for (const part of handle.parts) part.mesh.visible = true;
     this.invalidate();
@@ -527,14 +578,13 @@ export class Stage {
 
   // ---------------------------------------------------------------- display style
 
+  get hasCadEdges(): boolean { return this.models.some(model => model.hasCadEdges); }
+
   get style(): DisplayStyle {
-    return this.displayStyle;
+    return this.displayStyle === "edges" && !this.hasCadEdges ? "solid" : this.displayStyle;
   }
 
-  /**
-   * Edge lines are built lazily: EdgesGeometry over a multi-million-triangle STL is slow,
-   * so it only happens when the user actually asks for that mode.
-   */
+  /** Build CAD face boundaries lazily when their overlay is requested. */
   async setDisplayStyle(style: DisplayStyle, onEdgeProgress?: EdgeProgress): Promise<void> {
     if (this.displayStyle !== style) {
       this.displayStyle = style;
@@ -565,22 +615,8 @@ export class Stage {
     }
   }
 
-  setEdgeAngle(angleDeg: number): void {
-    if (this.hoveredSurface?.edge) this.setHoveredSurface(null);
-    for (const handle of this.models) {
-      handle.edgeBuild?.abort.abort();
-      if (handle.selectedEdge !== null) this.setSelection(handle, null, null, null);
-      if (handle.edges !== null) {
-        this.modelEdges.remove(handle.edges);
-        disposeObject(handle.edges);
-        handle.edges = null;
-        handle.edgeAngleUsed = null;
-      }
-    }
-    this.currentEdgeAngle = angleDeg;
-    this.updatePickModels();
-    this.invalidate();
-  }
+  /** @deprecated CAD face boundaries are independent of mesh crease angle. */
+  setEdgeAngle(angleDeg: number): void { this.currentEdgeAngle = angleDeg; }
 
   private currentEdgeAngle = 30;
   /** Edge width in CSS pixels; the slider in the sidebar owns this. */
@@ -607,21 +643,21 @@ export class Stage {
   }
 
   private async ensureEdges(handle: ModelHandle, onProgress?: EdgeProgress): Promise<void> {
-    if (handle.loading) return;
-    if (handle.edges !== null && handle.edgeAngleUsed === this.currentEdgeAngle) {
-      return;
-    }
+    if (handle.loading || !handle.hasCadEdges || handle.edges !== null) return;
     if (handle.edgeBuild && !handle.edgeBuild.abort.signal.aborted) return handle.edgeBuild.promise;
-    const angle = this.currentEdgeAngle;
     const abort = new AbortController();
     const promise = createEdges(handle.root, {
-      angle, width: this.edgeWidth, signal: abort.signal, onProgress
-    }).then((group) => {
+      width: this.edgeWidth, signal: abort.signal, onProgress
+    }).then(({ group, packed }) => {
       if (abort.signal.aborted || !this.models.includes(handle)) { disposeObject(group); return; }
+      if (!group.children.length) {
+        handle.hasCadEdges = false;
+        return;
+      }
       group.name = `${handle.name}-edges`;
       handle.edges = group;
-      handle.edgeAngleUsed = angle;
       this.modelEdges.add(group);
+      if (packed) this.viewport.attachEdgeBatch(handle, group, packed);
       this.syncEdgeVisibility(handle);
       this.invalidatePick();
       this.invalidate();
@@ -656,9 +692,6 @@ export class Stage {
     explodeParts(handle.parts, handle.explode);
     handle.box.setFromObject(handle.root);
     if (handle === this.active) this.applySection();
-    const radius = handle.box.getBoundingSphere(new THREE.Sphere()).radius;
-    this.camera.far = Math.max(this.camera.far, this.camera.position.distanceTo(this.controls.target) + radius * 20);
-    this.camera.updateProjectionMatrix();
   }
 
   // ---------------------------------------------------------------- camera / section
@@ -770,8 +803,17 @@ export class Stage {
     this.navigation.resize(width, height);
   }
 
+  private syncDepthRange(): void {
+    this.depthBounds.length = 0;
+    for (const model of this.models) if (model.root.visible) this.depthBounds.push(model.box);
+    if (this.grid.visible && this.grid.geometry.boundingBox) {
+      this.depthBounds.push(this.gridBounds.copy(this.grid.geometry.boundingBox).translate(this.grid.position));
+    }
+    this.navigation.updateDepthRange(this.depthBounds);
+  }
+
   private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
-    this.modelEdges.visible = !reduced;
+    this.syncDepthRange();
     this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());
     return this.viewport.draw({ scene: this.scene, camera: this.camera,
       models: this.models, style: this.displayStyle, pixelRatio: ratio, reduced });
@@ -791,6 +833,7 @@ export class Stage {
   dispose(): void {
     this.gestures.abort();
     this.frameLoop.dispose();
+    this.viewport.dispose();
     this.onRender = null;
     this.environment.dispose();
     for (const handle of [...this.models]) this.removeModel(handle.id);

@@ -5,11 +5,54 @@ import * as THREE from "three/webgpu";
 class ViewerRenderer extends THREE.Renderer {
   override library = new THREE.StandardNodeLibrary();
   readonly isWebGPURenderer = true;
+  private inManualFrame = false;
+
+  // Three r186 starts this clock in init(); r187 starts it on render/compute.
+  // setAnimationLoop(null) removes the user callback but leaves the clock running in both.
+  private get clock() {
+    return (this as unknown as { _animation: { start(): void; stop(): void } })._animation;
+  }
 
   constructor(canvas: HTMLCanvasElement, private readonly pickDevice?: GPUDevice) {
     const options = { canvas, antialias: true, alpha: false };
     super(new THREE.WebGPUBackend({ ...options, device: pickDevice }), options);
   }
+  override async init(): Promise<this> {
+    const first = !this.initialized;
+    await super.init();
+    if (first && !this.getAnimationLoop()) this.clock.stop();
+    return this;
+  }
+
+  private manualFrame<T>(draw: () => T): T {
+    if (!this.initialized || this.inManualFrame || this.getAnimationLoop() || this.xr.isPresenting) return draw();
+    this.inManualFrame = true;
+    try {
+      // Advance Three's node frame once, including all nested outline/scene passes.
+      this.clock.start();
+      return draw();
+    } finally {
+      this.inManualFrame = false;
+      if (!this.getAnimationLoop()) this.clock.stop();
+    }
+  }
+
+  override render(scene: THREE.Object3D, camera: THREE.Camera): void {
+    this.manualFrame(() => super.render(scene, camera));
+  }
+
+  override compute(...args: Parameters<THREE.Renderer["compute"]>): ReturnType<THREE.Renderer["compute"]> {
+    return this.manualFrame(() => super.compute(...args));
+  }
+
+  override async setAnimationLoop(callback: Parameters<THREE.Renderer["setAnimationLoop"]>[0]): Promise<void> {
+    if (!this.initialized) await this.init();
+    if (callback && !this.getAnimationLoop() && !this.inManualFrame && !this.xr.isPresenting) this.clock.start();
+    const result = super.setAnimationLoop(callback);
+    if (!callback && !this.inManualFrame && !this.xr.isPresenting) this.clock.stop();
+    return result;
+  }
+
   override async dispose(): Promise<void> {
     await super.dispose();
     this.pickDevice?.destroy();

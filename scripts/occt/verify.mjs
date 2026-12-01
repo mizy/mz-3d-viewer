@@ -48,10 +48,10 @@ function compareViewer(reference, candidate) {
     const actual = candidate.meshes[index];
     assert.equal(actual.name, expected.name, `mesh ${index} name`);
     assert.deepEqual(actual.color, expected.color, `mesh ${index} color`);
-    for (const field of ["position", "normal", "index", "faceRanges"]) {
+    for (const field of ["position", "normal", "index", "faceRanges", "colors"]) {
       const actualArray = actual[field];
       const expectedArray = expected[field];
-      if (actualArray === null || expectedArray === null) assert.equal(actualArray, expectedArray, `mesh ${index} ${field}`);
+      if (actualArray == null || expectedArray == null) assert.equal(actualArray, expectedArray, `mesh ${index} ${field}`);
       else {
         assert.equal(actualArray.constructor, expectedArray.constructor, `mesh ${index} ${field} type`);
         assert(bytes(actualArray).equals(bytes(expectedArray)), `mesh ${index} ${field} bytes`);
@@ -130,7 +130,7 @@ try {
     const result = runViewer(optimized, format, input, params, "candidate");
     if (previous) {
       compareViewer(previous, result);
-      console.log("✓ identical viewer mesh names, colors, positions, normals, indices and face ranges");
+      console.log("✓ identical viewer mesh names, solid and face colors, positions, normals, indices and face ranges");
     }
     if (stock) {
       const referenceStart = performance.now();

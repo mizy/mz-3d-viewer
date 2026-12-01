@@ -21,6 +21,8 @@
     "serve:dist": "node scripts/serve-dist.mjs",
     "verify": "node scripts/verify-site.mjs",
     "verify:tools": "node scripts/verify-viewer-tools.mjs",
+    "verify:depth": "node scripts/verify-depth.mjs",
+    "verify:entities": "node scripts/verify-entities.mjs",
     "verify:inspection": "node scripts/verify-inspection.mjs",
     "verify:storybook": "node scripts/verify-storybook.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",

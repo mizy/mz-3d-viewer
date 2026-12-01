@@ -4,7 +4,6 @@ import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 export type EdgeRequest = Readonly<{
   positions: Float32Array<ArrayBuffer>;
   indices: Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | null;
-  angle: number;
   faces: readonly CadFaceSpan[];
 }>;
 

@@ -73,6 +73,7 @@ async function fixture() {
         const [x, y, z] = values.split(",").map(Number);
         return `${prefix}${x + dx}.,${y + dy}.,${z}.`;
       })
+      .replace("COLOUR_RGB('',0.,0.,0.)", part % 2 ? "COLOUR_RGB('',0.8,0.1,0.2)" : "COLOUR_RGB('',0.,0.,0.)")
       .replaceAll("Cube 10x10", `Cube ${part + 1}`);
   });
   // Use a disk-backed file to exercise the large-import path without a large repo fixture.
@@ -212,6 +213,30 @@ async function verifyBatches(page) {
     const model = stage.active;
     const batch = (stage.viewport?.batches ?? stage.cadSurfaces).get(model);
     if (!batch) throw new Error("STEP assembly never prepared render batches");
+    if (stage.viewport.edgeBatches) {
+      const edgeBatch = stage.viewport.edgeBatches.get(model);
+      if (!edgeBatch || model.appearance.preset !== "original" ||
+          new Set(model.parts.map(({ mesh }) => mesh.material.color.getHex())).size < 2) {
+        throw new Error("expected source colors and packed CAD boundaries");
+      }
+      const edges = await stage.captureNextFrame();
+      const edgeDraws = stage.graphicsFrame.drawCalls;
+      stage.viewport.edgeBatches.delete(model);
+      try {
+        if (edges !== await stage.captureNextFrame() || edgeDraws >= stage.graphicsFrame.drawCalls) {
+          throw new Error("CAD line batch must match individual edge pixels with fewer draws");
+        }
+      } finally { stage.viewport.edgeBatches.set(model, edgeBatch); }
+      stage.setPartVisible(0, false);
+      const hiddenEdges = await stage.captureNextFrame();
+      stage.viewport.edgeBatches.delete(model);
+      try {
+        if (hiddenEdges !== await stage.captureNextFrame()) throw Error("hidden part left stale CAD edges");
+      } finally {
+        stage.viewport.edgeBatches.set(model, edgeBatch);
+        stage.showAllParts();
+      }
+    }
     await stage.setDisplayStyle("solid");
     stage.setStandardView("front", false);
     const image = await stage.captureNextFrame();
@@ -364,8 +389,8 @@ async function measureMemberStates(page) {
     const captures = {};
     function verifySubmittedIndices() {
       const visible = model.parts.map(({ mesh }) => mesh.visible);
-      const base = model.appearance.override.solid;
-      owner.begin(base);
+      const base = model.appearance.override?.solid ?? null;
+      owner.begin(base, model.appearance.outlines);
       try {
         for (const { surface, parts } of owner.batches) {
           const g = surface.geometry;
@@ -377,7 +402,7 @@ async function measureMemberStates(page) {
             const wasVisible = visible[partIds.get(mesh)];
             if (!wasVisible && mesh.visible) throw new Error("hidden member was exposed");
             if (!wasVisible || mesh.visible) continue;
-            if (!drawing || mesh.material !== base) throw new Error("missing member or incorrect highlight material");
+            if (!drawing || mesh.material !== (base ?? model.appearance.byMesh.get(mesh).material)) throw new Error("missing member or incorrect highlight material");
             const vertexOffset = (mesh.geometry.attributes.position.array.byteOffset - g.attributes.position.array.byteOffset) / 12;
             for (const index of mesh.geometry.index.array) {
               if (g.index.array[cursor++] !== index + vertexOffset) throw new Error("batched triangle index changed");
@@ -449,7 +474,9 @@ async function measureMemberStates(page) {
       break;
     }
     if (!pick) throw new Error("no exact CAD face at the benchmark pixels");
-    return { captures, geometry: await digest(geometryBytes), visibleTargets, targets, all, hidden, scattered, selected, restored, pick };
+    const paths = model.data.parts.map(part => part.assemblyPath ?? null);
+    const assembly = await digest(new TextEncoder().encode(JSON.stringify(paths)));
+    return { captures, assembly, geometry: await digest(geometryBytes), visibleTargets, targets, all, hidden, scattered, selected, restored, pick };
   });
 }
 
@@ -593,6 +620,7 @@ try {
       if (coldStates) {
         const reopened = await measureMemberStates(real);
         assert.deepEqual(reopened.geometry, coldStates.geometry);
+        assert.equal(reopened.assembly, coldStates.assembly, "OPFS preserves occurrence paths and product names");
         for (const key of ["part", "face", "triangle", "point", "behind"]) assert.deepEqual(reopened.pick[key], coldStates.pick[key]);
         assert.equal(reopened.all.pixels, coldStates.all.pixels);
       }

@@ -18,9 +18,10 @@ type FrameHost = {
 
 /** @entry Own frame invalidation, motion quality, resolution and full-quality capture for one canvas. */
 export class FrameLoop {
-  private readonly captures: ((dataUrl: string) => void)[] = [];
+  private readonly captures: { resolve(url: string): void; reject(reason: unknown): void }[] = [];
   private needsRender = true;
-  private readonly frames = createFrameScheduler(() => this.renderFrame());
+  private readonly frames: ReturnType<typeof createFrameScheduler>;
+  private disposed = false;
   private readonly navigationQuality = new NavigationQuality(() => this.invalidate());
   fullPixelRatio = 1;
   private movingPixelRatio = 0.75;
@@ -31,7 +32,9 @@ export class FrameLoop {
   private readonly lastRotation = new THREE.Quaternion();
   private lastZoom = 1;
 
-  constructor(private readonly renderer: THREE.WebGPURenderer, private readonly host: FrameHost) {}
+  constructor(private readonly renderer: THREE.WebGPURenderer, private readonly host: FrameHost) {
+    this.frames = createFrameScheduler(renderer.domElement, () => this.renderFrame());
+  }
 
   request(): void { this.frames.request(); }
   resetMotion(): void { this.lastCamera = null; }
@@ -67,9 +70,10 @@ export class FrameLoop {
 
   /** Captures the very next rendered frame. Reading the canvas after the frame is what makes this reliable on WebGPU. */
   captureNextFrame(): Promise<string> {
-    return new Promise<string>((resolve) => {
-      this.captures.push(resolve);
-      this.frames.request();
+    if (this.disposed) return Promise.reject(new Error("Viewer disposed"));
+    return new Promise<string>((resolve, reject) => {
+      this.captures.push({ resolve, reject });
+      this.frames.request(true);
     });
   }
 
@@ -82,16 +86,21 @@ export class FrameLoop {
     const moved = this.trackCameraMotion();
     if (this.host.hasVisibleGeometry()) this.navigationQuality.update(now, moved, this.fullDrawLoad);
     else this.navigationQuality.reset();
-    const capturing = this.captures.length > 0;
-    const reduced = this.isNavigationReduced && !capturing;
+    const requests = this.captures.length ? this.captures.splice(0) : null;
+    const reduced = this.isNavigationReduced && !requests;
     const ratio = reduced ? this.movingPixelRatio : this.fullPixelRatio;
-    this.lastGraphicsFrame = this.host.draw(reduced, ratio);
-    if (!reduced) this.fullDrawLoad = this.lastGraphicsFrame;
-    this.host.afterDraw();
-    if (capturing) {
-      const dataUrl = this.renderer.domElement.toDataURL("image/png");
-      for (const resolve of this.captures.splice(0)) resolve(dataUrl);
-      if (this.isNavigationReduced) this.invalidate();
+    try {
+      this.lastGraphicsFrame = this.host.draw(reduced, ratio);
+      if (!reduced) this.fullDrawLoad = this.lastGraphicsFrame;
+      this.host.afterDraw();
+      if (requests) {
+        const dataUrl = this.renderer.domElement.toDataURL("image/png");
+        for (const request of requests) request.resolve(dataUrl);
+        if (this.isNavigationReduced) this.invalidate();
+      }
+    } catch (error) {
+      if (!requests) throw error;
+      for (const request of requests) request.reject(error);
     }
   }
 
@@ -113,7 +122,9 @@ export class FrameLoop {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.navigationQuality.reset();
     this.frames.dispose();
+    for (const request of this.captures.splice(0)) request.reject(new Error("Viewer disposed"));
   }
 }

@@ -5,15 +5,19 @@ export type Bounds = readonly [number, number, number, number, number, number];
 export type Point3 = readonly [number, number, number];
 export type PressureField = PressureDescriptor & Readonly<{ values: Float64Array }>;
 
+/** IDs identify occurrences among siblings. A repeated product can appear along several paths. */
+export type AssemblyEntry = Readonly<{ id: number; name: string }>;
+
 export type SurfacePart = Readonly<{
   name: string;
+  assemblyPath?: readonly AssemblyEntry[];
   position: Float32Array;
   normal: Float32Array | null;
   index: Uint32Array | Uint16Array | null;
   faceRanges: Uint32Array;
   bounds: Bounds;
   color: [number, number, number];
-  /** Optional linear vertex colors and source opacity from binary STL. */
+  /** Optional linear vertex colors from CAD face styles or binary STL. */
   colors?: Float32Array;
   alpha?: number;
   /** Named ASCII STL solids within the same pickable surface, measured in vertices. */

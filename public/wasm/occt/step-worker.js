@@ -21,6 +21,7 @@
 
 /* global occtimportjs */
 
+const DEFAULT_CAD_COLOR = [0.1412632911, 0.1412632911, 0.1412632911]; // linear sRGB #696969
 let enginePromise = null;
 let diskCache = null;
 const reportedLogs = [];
@@ -257,12 +258,15 @@ function prepareMeshes(rawMeshes, forViewer, type = "done") {
 
     meshes.push({
       name: String(raw.name || "face"),
+      assemblyPath: raw.assemblyPath,
       position: positionArray,
       normal: normalArray,
       index: indexArray,
       faceRanges,
       bounds: meshBounds(positionArray),
-      color: Array.isArray(raw.color) && raw.color.length >= 3 ? [raw.color[0], raw.color[1], raw.color[2]] : [0, 0, 0]
+      // OCCT supplies linear RGB. A missing style uses engineering gray; black is a valid source color.
+      color: raw.color ?? DEFAULT_CAD_COLOR,
+      colors: raw.colors ?? legacyColors(raw, positionArray.length, indexArray)
     });
   }
 
@@ -289,14 +293,26 @@ function remember(message) {
 function publishMeshes(message) {
   const { meshes, batches } = message;
   const transfer = new Set();
-  for (const { position, normal, index, faceRanges } of meshes) {
+  for (const { position, normal, index, faceRanges, colors } of meshes) {
     transfer.add(position.buffer);
     transfer.add(faceRanges.buffer);
+    if (colors) transfer.add(colors.buffer);
     if (normal !== null) transfer.add(normal.buffer);
     if (index !== null) transfer.add(index.buffer);
   }
   for (const { index } of batches) transfer.add(index.buffer);
   post(message, [...transfer]);
+}
+
+function legacyColors(raw, length, index) {
+  if (!index || !raw.brep_faces?.some(face => face.color)) return undefined;
+  const colors = new Float32Array(length);
+  const base = raw.color ?? DEFAULT_CAD_COLOR;
+  for (let i = 0; i < length; i += 3) colors.set(base, i);
+  for (const { first, last, color } of raw.brep_faces) {
+    if (color) for (let i = first * 3; i < (last + 1) * 3; i++) colors.set(color, index[i] * 3);
+  }
+  return colors;
 }
 
 function legacyFaceRanges(faces) {

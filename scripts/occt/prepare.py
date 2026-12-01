@@ -7,7 +7,9 @@ from pathlib import Path
 
 upstream = Path(sys.argv[1])
 source = upstream / "occt-import-js" / "src"
-shutil.copyfile(Path(__file__).with_name("viewer-export.hpp"), source / "viewer-export.hpp")
+shutil.copyfile(Path(__file__).with_name("step-product-id.hxx"), upstream / "occt/src/STEPCAFControl/step-product-id.hxx")
+for header_name in ("viewer-export.hpp", "assembly-paths.hpp", "step-product-id.hxx"):
+    shutil.copyfile(Path(__file__).with_name(header_name), source / header_name)
 
 
 def replace(path, before, after):
@@ -42,7 +44,7 @@ replace(step, "    stepCafReader.SetNameMode (true);", """    stepCafReader.SetN
 for name in ("importer.hpp", "importer-xcaf.cpp"):
     path = source / name
     path.write_text(path.read_text())  # Normalize the upstream CRLF before applying the patch.
-for name in ("large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch"):
+for name in ("large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch", "surface-colors.patch", "assembly-tree.patch"):
     patch = Path(__file__).resolve().with_name(name)
     subprocess.run(["patch", "--batch", "-p1", "-i", str(patch)], cwd=upstream, check=True)
 

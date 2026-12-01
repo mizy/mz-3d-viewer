@@ -43,6 +43,8 @@ pnpm serve:dist       # serve dist/ exactly like GitHub Pages (static, cache-con
 pnpm build:pkg        # library build: dist-lib/ (ESM + .d.ts + occt/ assets)
 pnpm verify:package   # drives dist-lib through STEP / 3MF / STL in real Chrome
 pnpm verify           # built-site acceptance run in real Chrome
+pnpm verify:depth     # occlusion and picking on faces 0.01 mm apart during zoom
+pnpm verify:entities  # assembly hierarchy and right-click visibility on STEP and STL
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
 pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
@@ -110,8 +112,7 @@ const { root, sourceUnit, warnings } = await parseModel(file, { quality: "fine" 
 scene.add(root);
 ```
 
-- `three` is a peer dependency for the viewer. The edge worker bundles the geometry code it runs
-  in its own thread, and its three.js license ships in `dist-lib/LICENSE.three.txt`.
+- `three` is a peer dependency for the viewer. The CAD edge worker derives boundaries from source face ranges. The Three.js license ships in `dist-lib/LICENSE.three.txt`.
 - The OpenCascade worker and Wasm ship in the tarball under
   `occt/`. If your bundler does not serve package assets, copy that directory into your static root
   and call `configureCadAssets({ baseUrl: "/static/mz-occt/" })` with its public URL before the first CAD read.
@@ -140,39 +141,39 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Named views:** under 场景设置 → 视角操作, save and recall the camera orientation, pan, zoom, projection and controller while inspecting a scene. Saved views are available until the last model closes or the page reloads.
 - **Wheel zoom:** point at a detail and scroll to enlarge or reduce it. The detail stays under the pointer in both projections, with Orbit, Arcball and Trackball.
 - **Cursor pivot:** pressing the left button on a part makes the point under the cursor the centre of the next rotation, so the part stays put while the rest swings — UVF's cursor point. Pressing empty space, the NavCube, or a framing action goes back to the framed centre. The camera is not moved when the pivot changes: the host re-expresses whatever the controller rotated as a rotation about that point, which is why a press never shifts the image. A crosshair marker (26 CSS px, DOM overlay so it stays crisp on retina) sits on the centre while you rotate and fades a moment after the last rotation.
-- **Right-click menu:** fit all / fit this part, hide, isolate, hide the model, show everything, reset the view (isometric + fit), and the four display modes, on the part under the pointer. It opens on right-button release so a right-drag still pans the camera.
+- **Right-click menu:** right-click a surface to fit, hide or isolate the part under the pointer or hide its model. With a part selected, right-click empty canvas to hide or isolate the selection within its model. Use Show All to restore visibility across the scene. The menu opens on right-button release so a right-drag still pans the camera.
 - **Home:** the MZ logo (top-left) clears the scene and returns to the landing state in place, without a reload; the anchor keeps its `href`, so ⌘/middle click still opens a clean copy. It carries a full 44px target with hover feedback.
 - **Grid:** off on first load. The sidebar switch or `g` turns the floor grid on.
 - **Environment:** a studio environment map painted in code (no HDR to download, still offline) lights the scene and gives glass, paint and chrome something to reflect. Without it a window is effectively invisible: a dielectric reflects about 4%, so the glass only shows the cabin behind it. The sidebar switch turns it off for flat, light-only shading.
 - **Open files:** the picker, or a drop anywhere in the window — top bar, dock and nav cube included. A file drag is announced over the whole window, cancels the browser's own "open this file" default, and closes the workspace panel so the drop target stays visible.
 - **Explode:** first opening animates to 50%. Slider changes and fully separated / reassemble use a 400ms transition with matching camera framing; reopening preserves the chosen value. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
-- **Display and material:** models open with Edges enabled. The dock's 边线 button toggles edges on and off; the 显示 button opens the four CAD modes (实体 / 边线 / 线框 / 透射), which are also in the right-click menu and cycle with `w`. Edges are
+- **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. The dock's 边线 button toggles edges on and off; the 显示 button opens the four CAD modes (实体 / 边线 / 线框 / 透射), which are also in the right-click menu and cycle with `w`. Edges are
   screen-space quads (`Line2NodeMaterial`), so the width slider under 边线粗细 is real CSS pixels
   (1 by default, retina-aware: the material divides by `viewport / pixelRatio` itself) rather than
   the one-pixel hairline the GPU gives `LineBasicMaterial`; a negative polygon offset puts them in
-  front of the faces they belong to instead of fighting with them. Models open in neutral gray with directional lighting and a small
-  depth cue in the surface shader. Material presets apply to the active model. Choose Original to see
-  the file's colors and textures.
+  front of the faces they belong to instead of fighting with them. CAD models open with the source's solid and face colors. Unstyled CAD surfaces use neutral gray.
+  Material presets apply to the active model. Choose Original to restore source colors and textures.
 - **Picking and framing:** the picker next to the display controls switches between **面 / 边**
   and **体**. Face mode highlights one CAD face (one triangle on polygonal models) or a visible
-  edge. Body mode highlights the whole part. Hover is amber. Selected faces and parts have a blue
-  tint that preserves material shading, and selected edges appear blue. Clicking empty space clears
+  edge. Body mode highlights the whole part. Hover shows a thin amber outline. Selected faces and parts have a thicker blue
+  outline around their visible region. Textures, part colors and pressure values stay readable inside. Clicking empty space clears
   the selection. Edge picking is available while the edge overlay is visible.
-  CAD boundaries are grouped by their adjacent faces; the crease-angle control applies to
-  polygonal edge extraction. GPU IDs and view depth drive selection, rotation and measurement.
+  CAD boundaries are grouped by their adjacent faces. GPU IDs and view depth drive selection, rotation and measurement.
   Double-click to frame the selected part, or press Shift+F to frame the visible scene.
 - **Measurement:** use Measure for two points (distance) or three points (angle at the middle point). Enable vertex snapping to pick nearby mesh vertices. Distances follow the display unit when the model's scale is known. Orthographic views then show a scale bar.
 - **Section:** enable one or more of X, Y and Z. Set each plane's position and reverse its kept side independently.
 - **Background:** toggle a light background in the workspace when inspecting dark models.
-- **Entities:** search parts by their imported names, select/highlight, hide/show, isolate, restore all or frame a part. The panel overlays the canvas without resizing the view.
-- **Idle rendering:** scene changes and input schedule a frame. Inertia and transitions request more frames until they settle. The viewer stops drawing and updating camera controls while idle.
-- **Graphics modes:** under 场景设置 → 图形性能, 自动 reduces viewport detail during navigation when the last full frame submits at least 250 draws or 750,000 triangles, or several moving frames run slowly. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, and temporarily hides regular edge overlays. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
-- **Cancellation:** cancelling a CAD import terminates its worker immediately. Edge calculations also run in a worker, share one pending task per model, and stop when the display mode or edge angle changes.
+- **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Files without an assembly open as a flat list. The panel overlays the canvas without resizing the view.
+- **On-demand rendering:** input, scene changes and incoming geometry request a frame. Inertia and transitions request frames until they settle. While idle, the camera, outline pass and Three renderer clock sleep. A hidden tab or offscreen canvas defers ordinary changes until visible again. An explicit screenshot can wake the renderer for one full-resolution frame, and simultaneous screenshots share it.
+- **Graphics modes:** under 场景设置 → 图形性能, 自动 reduces viewport detail during navigation when the last full frame submits at least 250 draws or 750,000 triangles, or several moving frames run slowly. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, while keeping CAD edge overlays visible. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
+- **Cancellation:** cancelling a CAD import terminates its worker immediately. Edge calculations also run in a worker, share one pending task per model, and stop when the display mode changes.
 - **Parts:** independent mesh roots from the imported hierarchy. A single-mesh STL cannot be split into semantic components. No geometry is modified or guessed apart.
 - **Demo:** “体验装配示例” opens an 11-part local procedural assembly.
 - **Touch:** one finger rotates, two fingers pan/pinch. Mobile rendering caps pixel density at 1.5; framing accounts for narrow viewports.
 
 `pnpm verify:tools --url=http://localhost:8901/` can also test a running production preview.
+With the original GT8 assembly available, pass `--gt8=/path/to/GT8_PRO_手机背板_白模_STP.stp` to
+`pnpm verify:depth` to check the reported close-up, including the round and square camera trims, their right-click targets, and the deeply zoomed 200M lettering.
 It covers four viewport sizes, actual touch events, exact reassembly under nested transforms,
 edge alignment, six cube faces, single-mesh handling and console/network errors. Every camera
 model gets its own pass: cube faces, the first drag after a scripted view (a controller that
@@ -211,13 +212,12 @@ Run the same suite against the deployment: `node scripts/verify-site.mjs --url=h
 
 `pnpm verify:loading --url=http://localhost:8901/` runs the import regressions against a built preview.
 It checks external glTF BIN/PNG files, OBJ/glTF object URL cleanup, texture and ImageBitmap disposal,
-immediate CAD worker cancellation, a 120,000-triangle STL's edge worker responsiveness, rapid edge
-retargets, stable entity rows, stationary rendering and simultaneous screenshot requests. The built-site
+immediate CAD worker cancellation, CAD-only boundary extraction and cancellation, stable entity rows, stationary rendering and simultaneous screenshot requests. The built-site
 suite also seeds another app's caches and verifies that service-worker activation preserves them.
 
 `pnpm verify:performance --url=http://localhost:8901/` checks the graphics presets, screenshot
 resolution, inspection during navigation, idle restoration after touch pinch, preference persistence,
-named views and automatic handling of a 144-instance assembly. It compares draw calls, rendered pixels and median
+named views and automatic handling of a 288-instance assembly. It compares draw calls, rendered pixels and median
 CPU render submission time over the same camera motion. Add `--model=/path/to/assembly.step` for a
 local model comparison.
 

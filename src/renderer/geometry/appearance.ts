@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
-import { color, luminance, mix, output, vec4 } from "three/tsl";
+import { mrt, vec4 } from "three/tsl";
+import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
 import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 
 export type DisplayStyle = "solid" | "edges" | "wireframe" | "xray";
@@ -21,28 +22,31 @@ type AppliedState = Readonly<{
   hovered: SurfaceHighlight | null;
 }>;
 
-type DrawGroup = THREE.BufferGeometry["groups"][number];
+type OutlineMark = { face: CadFaceSpan; selected: boolean };
+export type MeshOutline = { appearance: ModelAppearance; body: "selected" | "hovered" | null; marks: OutlineMark[] };
 
 const nodeMaterials = new THREE.StandardNodeLibrary();
-const selectionTint = color(0x6098dc);
-export const SELECTED_EDGE_COLOR = 0x78aeff;
+const masks = {
+  selected: mrt({ inspection: vec4(0, 1, 0, 1) }),
+  hovered: mrt({ inspection: vec4(1, 0, 0, 1) }),
+  both: mrt({ inspection: vec4(1, 1, 0, 1) })
+};
+export const SELECTED_EDGE_COLOR = 0x3da8ff;
 
 export type ModelAppearance = {
   surfaces: SurfaceEntry[];
   byMesh: Map<THREE.Mesh, SurfaceEntry>;
   xray: Map<THREE.Material, THREE.Material>;
-  selectionMaterials: Map<THREE.Material, THREE.NodeMaterial>;
-  hover: THREE.MeshStandardNodeMaterial;
-  hoverXray: THREE.MeshStandardNodeMaterial;
-  hoveredGeometry: THREE.BufferGeometry | null;
-  originalGroups: Map<THREE.BufferGeometry, DrawGroup[]>;
+  depthMaterials: CadDepthMaterials;
+  maskMaterials: Record<keyof typeof masks, Map<THREE.Material, THREE.NodeMaterial>>;
+  outlines: Map<THREE.Object3D, MeshOutline>;
   preset: MaterialPreset;
   override: { solid: THREE.MeshStandardNodeMaterial; xray: THREE.MeshStandardNodeMaterial } | null;
   applied: AppliedState | null;
 };
 
 /** Capture imported materials so temporary inspection styles never replace their source. */
-export function createAppearance(root: THREE.Object3D, surfaceColor: SurfaceColor): ModelAppearance {
+export function createAppearance(root: THREE.Object3D, surfaceColor: SurfaceColor, preset: MaterialPreset = "gray"): ModelAppearance {
   const surfaces: ModelAppearance["surfaces"] = [];
   root.traverse((node) => {
     if ((node as THREE.Mesh).isMesh) {
@@ -50,35 +54,27 @@ export function createAppearance(root: THREE.Object3D, surfaceColor: SurfaceColo
       surfaces.push({ mesh, material: mesh.material });
     }
   });
-  const hover = new THREE.MeshStandardNodeMaterial({
-    color: 0xc58c36, emissive: 0x834a12, emissiveIntensity: 0.17, roughness: 0.68,
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4
-  });
-  hover.colorNode = surfaceColor;
-  const hoverXray = hover.clone();
-  hoverXray.transparent = true;
-  hoverXray.opacity = 0.3;
-  hoverXray.depthWrite = false;
   const appearance: ModelAppearance = {
     surfaces,
     byMesh: new Map(surfaces.map((surface) => [surface.mesh, surface])),
     xray: new Map(),
+    depthMaterials: new CadDepthMaterials(),
     preset: "original",
     override: null,
-    hover,
-    hoverXray,
-    hoveredGeometry: null,
-    originalGroups: new Map(),
-    selectionMaterials: new Map(),
+    maskMaterials: { selected: new Map(), hovered: new Map(), both: new Map() },
+    outlines: new Map(),
     applied: null
   };
-  setMaterialPreset(appearance, "gray", surfaceColor);
+  setMaterialPreset(appearance, preset, surfaceColor);
   return appearance;
 }
 
 /** @entry Apply a uniform material to one model while retaining its imported surfaces. */
 export function setMaterialPreset(appearance: ModelAppearance, preset: MaterialPreset, surfaceColor: SurfaceColor): void {
-  if (appearance.preset !== preset) disposeSelectionMaterials(appearance);
+  if (appearance.preset !== preset) {
+    disposeMaskMaterials(appearance);
+    appearance.depthMaterials.dispose();
+  }
   appearance.preset = preset;
   if (preset === "original") {
     disposeMaterialOverride(appearance);
@@ -86,7 +82,7 @@ export function setMaterialPreset(appearance: ModelAppearance, preset: MaterialP
   }
   if (appearance.override === null) {
     const solid = new THREE.MeshStandardNodeMaterial({
-      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4
+      side: THREE.DoubleSide
     });
     solid.colorNode = surfaceColor;
     const xray = solid.clone();
@@ -109,7 +105,7 @@ function disposeMaterialOverride(appearance: ModelAppearance): void {
   appearance.override = null;
 }
 
-/** @entry Update only the affected mesh when a face highlight changes. */
+/** @entry Apply display materials and record the visible surface ranges to outline on the next frame. */
 export function applyAppearance(
   appearance: ModelAppearance, style: DisplayStyle,
   selected: SurfaceHighlight | null, hovered: SurfaceHighlight | null
@@ -117,115 +113,57 @@ export function applyAppearance(
   const previous = appearance.applied;
   const all = previous === null || previous.style !== style || previous.preset !== appearance.preset;
   appearance.applied = { style, preset: appearance.preset, selected, hovered };
-  appearance.hoveredGeometry = null;
   if (all) {
-    if (previous !== null && previous.style !== style) disposeSelectionMaterials(appearance);
-    appearance.hover.wireframe = style === "wireframe";
+    if (previous !== null && previous.style !== style) disposeMaskMaterials(appearance);
     if (appearance.override !== null) appearance.override.solid.wireframe = style === "wireframe";
-    for (const surface of appearance.surfaces) updateSurface(appearance, surface, style, selected, hovered);
-  } else {
-    const affected = new Set<THREE.Mesh>();
-    if (!sameSurface(previous.selected, selected)) {
-      addAffectedMeshes(affected, previous.selected);
-      addAffectedMeshes(affected, selected);
+    for (const surface of appearance.surfaces) {
+      const material = surfaceMaterial(appearance, surface.material, style);
+      const depth = style === "edges" || style === "solid" ? cadLayerDepth(surface.mesh) : 0;
+      surface.mesh.material = Array.isArray(material) ? material : appearance.depthMaterials.get(material, depth);
     }
-    if (!sameSurface(previous.hovered, hovered)) {
-      addAffectedMeshes(affected, previous.hovered);
-      addAffectedMeshes(affected, hovered);
+  }
+  appearance.outlines.clear();
+  function mark(mesh: THREE.Object3D, face: CadFaceSpan | null, selected: boolean): void {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    let outline = appearance.outlines.get(mesh);
+    if (!outline) {
+      outline = { appearance, body: null, marks: [] };
+      appearance.outlines.set(mesh, outline);
     }
-    for (const mesh of affected) {
-      const surface = appearance.byMesh.get(mesh);
-      if (surface) updateSurface(appearance, surface, style, selected, hovered);
+    if (face === null) {
+      outline.body ??= selected ? "selected" : "hovered";
+      return;
     }
-    if (hovered?.face && appearance.originalGroups.has(hovered.mesh.geometry) &&
-        !sameSurface(selected, hovered)) appearance.hoveredGeometry = hovered.mesh.geometry;
+    if (outline.marks.some(mark => mark.face.start === face.start && mark.face.count === face.count)) return;
+    outline.marks.push({ face, selected });
+    outline.marks.sort((a, b) => a.face.start - b.face.start);
+  }
+  for (const [target, persistent] of [[selected, true], [hovered, false]] as const) {
+    if (!target) continue;
+    if (target.face) mark(target.mesh, target.face, persistent);
+    else target.mesh.traverse(mesh => mark(mesh, null, persistent));
   }
 }
 
-function addAffectedMeshes(meshes: Set<THREE.Mesh>, target: SurfaceHighlight | null): void {
-  if (target === null) return;
-  if (target.face !== null) {
-    meshes.add(target.mesh);
-  } else {
-    target.mesh.traverse((node) => {
-      if (node instanceof THREE.Mesh) meshes.add(node);
-    });
-  }
-}
-
-function sameSurface(first: SurfaceHighlight | null, second: SurfaceHighlight | null): boolean {
-  return first?.mesh === second?.mesh && first?.face?.start === second?.face?.start &&
-    first?.face?.count === second?.face?.count;
-}
-
-function updateSurface(
-  appearance: ModelAppearance, surface: SurfaceEntry, style: DisplayStyle,
-  selected: SurfaceHighlight | null, hovered: SurfaceHighlight | null
-): void {
-  const { mesh } = surface;
-  restoreGroups(appearance, mesh.geometry);
-  const base = surfaceMaterial(appearance, surface.material, style);
-  if (selected?.face === null && isSelected(mesh, selected.mesh)) {
-    mesh.material = Array.isArray(base)
-      ? base.map(material => selectionMaterial(appearance, material))
-      : selectionMaterial(appearance, base);
-    return;
-  }
-  const hoverMaterial = style === "xray" ? appearance.hoverXray : appearance.hover;
-  if (hovered?.face === null && isSelected(mesh, hovered.mesh)) {
-    mesh.material = hoverMaterial;
-    return;
-  }
-
-  const selectedFace = selected?.mesh === mesh ? selected.face : null;
-  const hoveredFace = hovered?.mesh === mesh && !sameSurface(selected, hovered) ? hovered.face : null;
-  if (!selectedFace && !hoveredFace) {
-    mesh.material = base;
-    return;
-  }
-
-  const materials = Array.isArray(base) ? [...base] : [base];
-  const spans: { face: CadFaceSpan; materialAt: (sourceIndex: number) => number }[] = [];
-  if (selectedFace) spans.push({ face: selectedFace, materialAt(sourceIndex) {
-    const source = materials[sourceIndex];
-    if (source === undefined) return sourceIndex;
-    const material = selectionMaterial(appearance, source);
-    const index = materials.indexOf(material);
-    return index < 0 ? materials.push(material) - 1 : index;
-  } });
-  if (hoveredFace) {
-    const index = materials.push(hoverMaterial) - 1;
-    spans.push({ face: hoveredFace, materialAt: () => index });
-    appearance.hoveredGeometry = mesh.geometry;
-  }
-  splitFaceDraw(appearance, mesh.geometry, spans, Array.isArray(base));
-  mesh.material = materials;
-}
-
-/** Tint the shaded surface and carry its alpha through the selection draw. */
-function selectionMaterial(appearance: ModelAppearance, source: THREE.Material): THREE.Material {
-  const cached = appearance.selectionMaterials.get(source);
+/** Keep the source shader and alpha; only tag its visible fragments in the second attachment. */
+export function maskMaterial(appearance: ModelAppearance, source: THREE.Material, selected: boolean, hovered: boolean): THREE.Material {
+  if (!selected && !hovered) return source;
+  const kind = selected && hovered ? "both" : selected ? "selected" : "hovered";
+  const cache = appearance.maskMaterials[kind];
+  const cached = cache.get(source);
   if (cached !== undefined) return cached;
   const variant = nodeMaterials.fromMaterial(source.clone());
   if (variant === null) return source;
-  const shaded = (variant.outputNode ?? output) as THREE.Node<"vec4">;
-  const tinted = selectionTint.mul(luminance(shaded.rgb).mul(1.25).add(0.16));
-  variant.outputNode = vec4(mix(shaded.rgb, tinted, 0.58), shaded.a);
-  appearance.selectionMaterials.set(source, variant);
+  variant.mrtNode = masks[kind];
+  cache.set(source, variant);
   return variant;
 }
 
-function disposeSelectionMaterials(appearance: ModelAppearance): void {
-  for (const material of appearance.selectionMaterials.values()) material.dispose();
-  appearance.selectionMaterials.clear();
-}
-
-function isSelected(mesh: THREE.Mesh, selected: THREE.Object3D | null): boolean {
-  if (selected === null) return false;
-  for (let node: THREE.Object3D | null = mesh; node; node = node.parent) {
-    if (node === selected) return true;
+function disposeMaskMaterials(appearance: ModelAppearance): void {
+  for (const cache of Object.values(appearance.maskMaterials)) {
+    for (const material of cache.values()) material.dispose();
+    cache.clear();
   }
-  return false;
 }
 
 function surfaceMaterial(
@@ -254,45 +192,11 @@ function xrayMaterial(appearance: ModelAppearance, original: THREE.Material): TH
   return transparent;
 }
 
-/** Keep imported draw groups and reuse vertex/index buffers for the selected spans. */
-function splitFaceDraw(
-  appearance: ModelAppearance, geometry: THREE.BufferGeometry,
-  spans: { face: CadFaceSpan; materialAt: (sourceIndex: number) => number }[], multipleMaterials: boolean
-): void {
-  const original = geometry.groups;
-  appearance.originalGroups.set(geometry, original);
-  geometry.groups = [];
-  const total = geometry.index?.count ?? geometry.getAttribute("position").count;
-  const groups = multipleMaterials ? original : [{ start: 0, count: total, materialIndex: 0 }];
-  spans.sort((a, b) => a.face.start - b.face.start);
-  for (const group of groups) {
-    let cursor = group.start;
-    const end = group.start + group.count;
-    for (const { face, materialAt } of spans) {
-      const start = Math.max(cursor, face.start);
-      const stop = Math.min(end, face.start + face.count);
-      if (start >= stop) continue;
-      if (start > cursor) geometry.addGroup(cursor, start - cursor, group.materialIndex);
-      geometry.addGroup(start, stop - start, materialAt(group.materialIndex ?? 0));
-      cursor = stop;
-    }
-    if (cursor < end) geometry.addGroup(cursor, end - cursor, group.materialIndex);
-  }
-}
-
-function restoreGroups(appearance: ModelAppearance, geometry: THREE.BufferGeometry): void {
-  const original = appearance.originalGroups.get(geometry);
-  if (original === undefined) return;
-  geometry.groups = original;
-  appearance.originalGroups.delete(geometry);
-}
-
 export function disposeAppearance(appearance: ModelAppearance): void {
-  for (const geometry of appearance.originalGroups.keys()) restoreGroups(appearance, geometry);
+  appearance.outlines.clear();
   for (const surface of appearance.surfaces) surface.mesh.material = surface.material;
   disposeMaterialOverride(appearance);
+  appearance.depthMaterials.dispose();
   for (const material of appearance.xray.values()) material.dispose();
-  disposeSelectionMaterials(appearance);
-  appearance.hover.dispose();
-  appearance.hoverXray.dispose();
+  disposeMaskMaterials(appearance);
 }

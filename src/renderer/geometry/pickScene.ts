@@ -1,7 +1,8 @@
 import * as THREE from "three/webgpu";
 import { float, instanceIndex, positionView, reference, uint, vec4, vertexIndex } from "three/tsl";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
-import { edgeSourceMesh } from "./buildEdges";
+import { createEdgeMaterial, edgeSourceMesh } from "./buildEdges";
+import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
 import { cadFaceSpans } from "./cadFaces";
 
 type PickableModel = Readonly<{
@@ -18,6 +19,7 @@ export type PickEntity = Readonly<{
 
 type PickEntry = {
   proxy: THREE.Mesh;
+  material: THREE.Material;
   entity: PickEntity;
 };
 
@@ -55,10 +57,9 @@ const PICK_EDGE_WIDTH = 8;
 
 /** Draw a slightly wider ID line, depth-tested against the same clipped surfaces. */
 function createPickEdgeMaterial(): THREE.Line2NodeMaterial {
-  const material = new THREE.Line2NodeMaterial({
-    linewidth: PICK_EDGE_WIDTH, worldUnits: false, alphaToCoverage: false,
-    toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
-  });
+  const material = createEdgeMaterial(PICK_EDGE_WIDTH);
+  material.alphaToCoverage = false;
+  material.toneMapped = false;
   material.outputNode = vec4(
     reference("userData.pickId", "float", null),
     float(0), positionView.z, float(instanceIndex.add(uint(1))).negate()
@@ -79,6 +80,7 @@ export class PickScene {
   private readonly edgeMaterial = createPickEdgeMaterial();
   private readonly triangleGeometry = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly detailGeometry = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly depthMaterials = new CadDepthMaterials();
   private readonly meshMaterial = createPickMaterial(false);
   private readonly triangleMaterial: THREE.NodeMaterial;
   private models: readonly PickableModel[] = [];
@@ -126,13 +128,14 @@ export class PickScene {
         // if the caller actually asks for its face or a snapped vertex.
         const withTriangles = this.nativeTriangles || geometry.index === null ||
           (model.parts.length < 64 && geometry.index.count < 200_000 && cadFaceSpans(geometry) !== null);
-        const proxy = existing.get(mesh)?.proxy ?? this.createProxy(
-          mesh, withTriangles && !this.nativeTriangles ? this.triangles(geometry) : geometry,
-          withTriangles ? this.triangleMaterial : this.meshMaterial
+        const old = existing.get(mesh);
+        const material = old?.material ?? (withTriangles ? this.triangleMaterial : this.meshMaterial);
+        const proxy = old?.proxy ?? this.createProxy(
+          mesh, withTriangles && !this.nativeTriangles ? this.triangles(geometry) : geometry, material
         );
         proxy.userData["pickId"] = id;
         if (proxy.parent === null) this.clipping.add(proxy);
-        this.entries.set(id, { proxy, entity: { modelId: model.id, mesh, partIndex } });
+        this.entries.set(id, { proxy, material, entity: { modelId: model.id, mesh, partIndex } });
       }
     }
   }
@@ -140,9 +143,10 @@ export class PickScene {
   sync(clippingPlanes: THREE.Plane[], includeEdges: boolean, lineScale: number): void {
     this.registerMeshes();
     this.clipping.clippingPlanes = clippingPlanes;
-    for (const { proxy, entity: { mesh } } of this.entries.values()) {
+    for (const { proxy, material, entity: { mesh } } of this.entries.values()) {
       mesh.updateWorldMatrix(true, false);
       proxy.visible = isVisible(mesh);
+      proxy.material = this.depthMaterials.get(material, cadLayerDepth(mesh));
       if (this.nativeTriangles) proxy.userData["firstTriangle"] = Math.floor(mesh.geometry.drawRange.start / 3);
       this.syncProxy(proxy, mesh);
     }
@@ -178,6 +182,8 @@ export class PickScene {
         if (id === undefined) continue;
         const proxy = this.edgeProxies.get(line) ?? this.createEdgeProxy(line);
         proxy.visible = edges.visible && line.visible && isVisible(mesh);
+        proxy.material = this.depthMaterials.get(this.edgeMaterial, cadLayerDepth(mesh));
+        proxy.material.linewidth = this.edgeMaterial.linewidth;
         proxy.userData["pickId"] = id;
         this.edgesById.set(id, line);
       }
@@ -226,6 +232,7 @@ export class PickScene {
     this.meshMaterial.dispose();
     this.triangleMaterial.dispose();
     this.edgeMaterial.dispose();
+    this.depthMaterials.dispose();
   }
 
   private triangles(source: THREE.BufferGeometry, cache = this.triangleGeometry): THREE.BufferGeometry {

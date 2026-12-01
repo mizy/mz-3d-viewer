@@ -103,7 +103,7 @@
   </div>
   <aside id="entitiesPanel" class="entities-panel glass" aria-labelledby="entitiesTitle" hidden>
     <div class="entities-heading"><h2 id="entitiesTitle">部件 <small>ENTITIES · <span id="entityCount">0</span></small></h2><button id="entitiesClose" class="icon-btn" type="button" aria-label="关闭部件列表">×</button></div>
-    <input id="entitySearch" type="search" placeholder="按部件名称搜索" aria-label="搜索部件" />
+    <input id="entitySearch" type="search" placeholder="搜索部件或装配名称" aria-label="搜索部件或装配" />
     <ul id="entityList" class="entity-list"></ul>
     <div class="entities-actions"><button id="isolatePartBtn" class="text-btn" type="button" disabled>只看选中</button><button id="showPartsBtn" class="text-btn" type="button">全部显示</button><button id="clearPartBtn" class="text-btn" type="button" disabled>取消选择</button></div>
   </aside>
@@ -208,7 +208,6 @@
       <label class="row">显示单位<select id="unitSelect"><option value="mm">毫米 mm</option><option value="cm">厘米 cm</option><option value="m">米 m</option><option value="in">英寸 in</option></select></label>
       <p class="panel-note">源单位决定文件坐标的实际尺寸，仅单位未知的模型需要指定；显示单位只改变读数。</p>
       <label class="row">CAD 精度<select id="cadQualitySelect"><option value="fast">快速</option><option value="standard" selected>标准</option><option value="fine">精细</option></select></label>
-      <label class="row">网格边线角度<select id="edgeAngleSelect"><option value="15">15°</option><option value="30" selected>30°</option><option value="45">45°</option></select></label>
       <label class="row">边线粗细<input type="range" id="edgeWidthRange" aria-label="边线粗细（像素）" min="1" max="4" step="0.5" value="1" /><output id="edgeWidthValue" class="mono">1.0px</output></label>
     </details>
     <div class="export-actions"><button id="shotBtn" class="btn" type="button" disabled>保存截图</button><button id="fullscreenBtn" class="btn" type="button">全屏查看</button></div>

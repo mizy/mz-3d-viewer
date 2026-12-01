@@ -1,0 +1,154 @@
+--- a/occt-import-js/src/importer.hpp
++++ b/occt-import-js/src/importer.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <string>
+ #include <vector>
++#include <utility>
+ #include <memory>
+ #include <functional>
+ 
+@@ -35,9 +36,12 @@
+     virtual void EnumerateTriangles (const std::function<void (int, int, int)>& onTriangle) const = 0;
+ };
+ 
++using AssemblyPath = std::vector<std::pair<int, std::string>>;
++
+ class Mesh
+ {
+ public:
++    AssemblyPath assemblyPath;
+     Mesh ();
+     virtual ~Mesh ();
+ 
+@@ -84,6 +88,8 @@
+     double linearDeflection;
+     double angularDeflection;
+     bool meshPartsSeparately = false;
++    bool exportAssemblyPaths = false;
++    bool stepProducts = false;
+ };
+ 
+ class Importer
+--- a/occt-import-js/src/importer-xcaf.cpp
++++ b/occt-import-js/src/importer-xcaf.cpp
+@@ -15,6 +15,7 @@
+ #include <XCAFDoc_DocumentTool.hxx>
+ #include <XCAFPrs.hxx>
+ #include <TopoDS_Iterator.hxx>
++#include <algorithm>
+ 
+ static std::string GetLabelNameNoRef (const TDF_Label& label)
+ {
+@@ -136,6 +137,8 @@
+ 
+     NCollection_DataMap<TopoDS_Shape, Color, TopTools_ShapeMapHasher> colors;
+ };
++
++#include "assembly-paths.hpp"
+ 
+ class XcafFace : public OcctFace
+ {
+@@ -322,11 +325,12 @@
+ class XcafNode : public Node
+ {
+ public:
+-    XcafNode (const TDF_Label& label, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, PartTessellation* partTessellation) :
++    XcafNode (const TDF_Label& label, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, PartTessellation* partTessellation, const AssemblyContext& assembly) :
+         label (label),
+         shapeTool (shapeTool),
+         colorTool (colorTool),
+-        partTessellation (partTessellation)
++        partTessellation (partTessellation),
++        assembly (assembly)
+     {
+ 
+     }
+@@ -347,7 +351,7 @@
+             TDF_Label childLabel = it.Value ();
+             if (IsFreeShape (childLabel, shapeTool)) {
+                 children.push_back (std::make_shared<const XcafNode> (
+-                    childLabel, shapeTool, colorTool, partTessellation
++                    childLabel, shapeTool, colorTool, partTessellation, assembly.ForChildren (label, shapeTool)
+                     ));
+             }
+         }
+@@ -404,11 +408,13 @@
+     void EnumerateShapeMeshes (const TopoDS_Shape& shape, const std::function<void (const Mesh&)>& onMesh) const
+     {
+         const SurfaceColors colors (label, shape);
++        AssemblyPaths paths (label, shapeTool, assembly);
+         // Enumerate solids
+         for (TopExp_Explorer ex (shape, TopAbs_SOLID); ex.More (); ex.Next ()) {
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+             XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr, colors);
++            paths.Attach (currentShape, outputShapeMesh);
+             onMesh (outputShapeMesh);
+         }
+ 
+@@ -417,10 +423,20 @@
+             const TopoDS_Shape& currentShape = ex.Current ();
+             if (partTessellation != nullptr) partTessellation->Mesh (currentShape);
+             XcafShapeMesh outputShapeMesh (currentShape, shapeTool, colorTool, partTessellation ? &partTessellation->labels : nullptr, colors);
++            paths.Attach (currentShape, outputShapeMesh);
+             onMesh (outputShapeMesh);
+         }
+ 
+         // Create a mesh from faces that are not part of a shell
++        if (!paths.leaves.empty ()) {
++            for (const auto& loose : paths.looseFaces) {
++                if (partTessellation != nullptr) partTessellation->MeshFreeFaces (loose.shape);
++                XcafStandaloneFacesMesh mesh (loose.shape, colors);
++                mesh.assemblyPath = paths.leaves[loose.leaf];
++                onMesh (mesh);
++            }
++            return;
++        }
+         XcafStandaloneFacesMesh standaloneFacesMesh (shape, colors);
+         if (standaloneFacesMesh.HasFaces ()) {
+             if (partTessellation != nullptr) partTessellation->MeshFreeFaces (shape);
+@@ -432,6 +448,7 @@
+     const Handle (XCAFDoc_ShapeTool)& shapeTool;
+     const Handle (XCAFDoc_ColorTool)& colorTool;
+     PartTessellation* partTessellation;
++    AssemblyContext assembly;
+ };
+ 
+ class XcafRootNode : public Node
+@@ -464,7 +481,8 @@
+                     continue;
+                 }
+                 children.push_back (std::make_shared<const XcafNode> (
+-                    childLabel, shapeTool, colorTool, params.meshPartsSeparately ? &partTessellation : nullptr
++                    childLabel, shapeTool, colorTool, params.meshPartsSeparately ? &partTessellation : nullptr,
++                    AssemblyContext {params.exportAssemblyPaths, params.stepProducts, {}}
+                     ));
+             }
+         }
+--- a/occt/src/STEPCAFControl/STEPCAFControl_Reader.cxx
++++ b/occt/src/STEPCAFControl/STEPCAFControl_Reader.cxx
+@@ -220,6 +220,7 @@
+ #include <TDataStd_Name.hxx>
+ #include <TDataStd_TreeNode.hxx>
+ #include <TDataStd_UAttribute.hxx>
++#include "step-product-id.hxx"
+ #include <TDF_Label.hxx>
+ #include <TDF_Tool.hxx>
+ #include <TDocStd_Document.hxx>
+@@ -1284,6 +1285,7 @@
+ 
+       TCollection_ExtendedString str = convertName (name->String());
+       TDataStd_Name::Set(L, str);
++      TDataStd_UAttribute::Set(L, ViewerStepProductId());
+     }
+ 
+     // for PD get name of associated product
+@@ -1305,6 +1307,7 @@
+       if (L.IsNull()) continue;
+       TCollection_ExtendedString str = convertName (name->String());
+       TDataStd_Name::Set(L, str);
++      TDataStd_UAttribute::Set(L, ViewerStepProductId());
+     }
+     // set a name to the document
+     //TCollection_ExtendedString str = convertName (name->String());

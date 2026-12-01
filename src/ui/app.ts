@@ -27,7 +27,7 @@ const UNIT_LABEL: Record<MeasurementUnit, string> = { mm: "mm", cm: "cm", m: "m"
 const GRAPHICS_HINT: Record<GraphicsMode, string> = {
   auto: "场景负载较高时简化导航画面，停稳后恢复细节。",
   quality: "旋转、平移、缩放时也保持完整分辨率和边线。",
-  performance: "导航时降低分辨率并暂隐普通边线，停稳后恢复细节。"
+  performance: "导航时降低分辨率，保留 CAD 边线，停稳后恢复完整分辨率。"
 };
 
 /** Looks up a required element by id; the caller asserts its concrete type (SVG elements included). */
@@ -109,7 +109,6 @@ export function createApp(stage: Stage): AppHandle {
   const fitAllBtn = el<HTMLButtonElement>("fitAllBtn");
   const unitSelect = el<HTMLSelectElement>("unitSelect");
   const sourceUnitSelect = el<HTMLSelectElement>("sourceUnitSelect");
-  const edgeAngleSelect = el<HTMLSelectElement>("edgeAngleSelect");
   const edgeWidthRange = el<HTMLInputElement>("edgeWidthRange");
   const edgeWidthValue = el<HTMLOutputElement>("edgeWidthValue");
   const cadQualitySelect = el<HTMLSelectElement>("cadQualitySelect");
@@ -120,7 +119,6 @@ export function createApp(stage: Stage): AppHandle {
   const styleEdges = el<HTMLInputElement>("styleEdges");
   const styleWireframe = el<HTMLInputElement>("styleWireframe");
   const styleXray = el<HTMLInputElement>("styleXray");
-  const renderEntities = createEntities(stage);
   function syncCameraControls(): void {
     controllerSelect.value = stage.controllerKind;
     syncProjectionControls();
@@ -150,7 +148,8 @@ export function createApp(stage: Stage): AppHandle {
     renderGraphicsStats();
   };
 
-  createContextMenu(stage, canvas, {
+  const contextMenu = createContextMenu(stage, canvas, {
+    activateModel: id => { stage.setActive(id); renderModelList(); renderStats(); },
     fitAll: () => stage.fitToScene(),
     fitPart: (index) => stage.fitToPart(index),
     hidePart: (index) => {
@@ -175,6 +174,7 @@ export function createApp(stage: Stage): AppHandle {
     },
     setStyle: (style) => { void applyStyle(style); }
   });
+  const renderEntities = createEntities(stage, contextMenu.present, renderModelList);
   let cadQuality: CadQuality = "standard";
   let busy = false;
   let styleRequest = 0;
@@ -252,7 +252,7 @@ export function createApp(stage: Stage): AppHandle {
     el<HTMLOutputElement>("explodeValue").value = `${explodeRange.value}%`;
     el<HTMLElement>("partCount").textContent = `${active?.parts.length ?? 0} 部件`;
     explodeBtn.classList.toggle("active", (active?.explodeTarget ?? 0) > 0);
-    styleBtn.disabled = active === null;
+    syncStyleControls(stage.style);
     displayBtn.disabled = active === null;
     el<HTMLElement>("pickModeControl").hidden = active === null;
     renderMaterialControls();
@@ -455,6 +455,8 @@ export function createApp(stage: Stage): AppHandle {
   };
 
   function syncStyleControls(style: DisplayStyle): void {
+    styleBtn.disabled = styleEdges.disabled = !stage.hasCadEdges;
+    edgeWidthRange.disabled = !stage.hasCadEdges;
     styleSolid.checked = style === "solid";
     styleEdges.checked = style === "edges";
     styleWireframe.checked = style === "wireframe";
@@ -479,6 +481,7 @@ export function createApp(stage: Stage): AppHandle {
     } catch (error) {
       if (request === styleRequest) toast(`切换显示模式失败：${describeError(error)}`, "error");
     } finally {
+      if (request === styleRequest) syncStyleControls(stage.style);
       if (canShowProgress()) hideProgress();
     }
   }
@@ -555,13 +558,6 @@ export function createApp(stage: Stage): AppHandle {
     if (active === null || !(chosen in UNIT_LABEL)) return;
     stage.setSourceUnit(active.id, chosen);
     renderStats();
-  });
-
-  edgeAngleSelect.addEventListener("change", () => {
-    stage.setEdgeAngle(Number(edgeAngleSelect.value));
-    if (stage.style === "edges") {
-      void applyStyle("edges");
-    }
   });
 
   /** Edge width is a viewing preference like the controller, so it survives reloads. */
@@ -669,7 +665,7 @@ export function createApp(stage: Stage): AppHandle {
     stage.setStandardView("iso", false);
     renderModelList();
     renderStats();
-    void applyStyle(stage.style);
+    if (stage.style === "edges") void applyStyle("edges");
   });
 
   cancelBtn.addEventListener("click", () => {
@@ -842,7 +838,7 @@ export function createApp(stage: Stage): AppHandle {
         stage.setGridVisible(gridToggle.checked);
         return;
       case "w": {
-        const next: DisplayStyle = stage.style === "solid" ? "edges" : stage.style === "edges" ? "wireframe" : stage.style === "wireframe" ? "xray" : "solid";
+        const next: DisplayStyle = stage.style === "solid" ? (stage.hasCadEdges ? "edges" : "wireframe") : stage.style === "edges" ? "wireframe" : stage.style === "wireframe" ? "xray" : "solid";
         void applyStyle(next);
         return;
       }

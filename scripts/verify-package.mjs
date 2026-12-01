@@ -143,6 +143,26 @@ try {
   assert.equal(three[0].mmPerUnit, 25.4, "3MF keeps its declared inch unit");
   console.log(`✓ 3MF 解析并折算声明单位（mmPerUnit=${three[0].mmPerUnit}）`);
 
+  const paintedFaces = await page.evaluate(async () => {
+    const { parseModel } = await import("/dist-lib/index.js");
+    const source = await (await fetch("/samples/step/cube-10x10.stp")).text();
+    const style = source.slice(source.indexOf("#205=PRESENTATION_STYLE_ASSIGNMENT"), source.lastIndexOf("ENDSEC;"));
+    const red = style.replace(/#(\d+)/g, (_, id) => "#" + (Number(id) + 1000)).replace("0.,0.,0.", "1.,0.,0.");
+    const file = new File([source.replace("(#13),#189", "(#13,#1500),#189")
+      .replace("#211=COLOUR_RGB", red + "\n#1500=STYLED_ITEM('',(#1205),#101);\n#211=COLOUR_RGB")], "two-colors.step");
+    const parsed = await parseModel(file);
+    const part = parsed.data.parts[0];
+    const mesh = parsed.root.children[0];
+    const colors = part.colors;
+    if (!colors) return null;
+    const redVertices = Array.from(colors).filter((v, i) => i % 3 === 0 && v === 1).length;
+    return { redVertices, blackVertices: colors.length / 3 - redVertices, base: part.color,
+      valid: mesh.material.vertexColors && mesh.geometry.attributes.color.array === colors &&
+        colors.every((v, i) => i % 3 === 0 ? (v === 0 || v === 1) : v === 0) };
+  });
+  assert.deepEqual(paintedFaces, { redVertices: 4, blackVertices: 20, base: [0, 0, 0], valid: true });
+  console.log("✓ STEP preserves an explicit red CAD face on a black solid in shared CPU and render buffers");
+
   const headless = await page.evaluate(() => window.__pkg.parseOnly("/samples/stl/rack.stl"));
   assert.equal(headless.format, "stl");
   assert.equal(headless.mmPerUnit, null, "STL declares no unit, and the package says so");
@@ -219,7 +239,7 @@ try {
   });
   assert(painted.lit > 20, `GPU target did not show the model (${painted.lit} pixels). Browser errors: ${errors.join(" | ")}`);
   assert.equal(painted.style, "edges", "默认带边线显示");
-  assert.equal(painted.edges, true, "首次加载会生成边线");
+  assert.equal(painted.edges, false, "活动的 3MF 网格不生成 CAD 边线");
   console.log(`✓ 渲染出画面（模型像素 ${painted.lit}，显示模式 ${painted.style}，边线 ${painted.edges}）`);
 
   const pick = await checkInPage("CAD face and edge picking", async () => {
@@ -241,6 +261,30 @@ try {
     };
   });
   assert.deepEqual(pick, { face: true, edge: true }, "the built package picks both CAD faces and edges with WebGPU");
+
+  const clock = await checkInPage("on-demand renderer clock", async () => {
+    const { stage } = window.__pkg.viewer;
+    const { renderer } = stage;
+    let ticks = 0;
+    await new Promise(resolve => {
+      renderer.setAnimationLoop(() => {
+        if (++ticks === 3) renderer.setAnimationLoop(null).then(resolve);
+      });
+    });
+    const stopped = renderer.info.frame;
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const idle = renderer.info.frame === stopped && ticks === 3;
+    await stage.captureNextFrame();
+    return { idle, woke: renderer.info.frame > stopped };
+  });
+  assert.deepEqual(clock, { idle: true, woke: true }, "SDK animation can opt in, stop and resume on-demand rendering");
+  const cancelled = await page.evaluate(async () => {
+    const viewer = window.__pkg.viewer;
+    const capture = viewer.stage.captureNextFrame();
+    viewer.dispose();
+    return capture.then(() => false, error => error.message === "Viewer disposed");
+  });
+  assert(cancelled, "disposing a viewer cancels pending frames and settles queued screenshots");
 
   const unavailable = await page.evaluate(async () => {
     const { createModelViewer, WebGPUUnavailableError } = await import("/dist-lib/index.js");

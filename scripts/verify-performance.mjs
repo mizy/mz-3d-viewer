@@ -22,7 +22,7 @@ async function load(file) {
   await page.locator("#fileInput").setInputFiles(file);
   await page.waitForFunction(() => {
     const { stage } = window.__mzViewer;
-    return document.getElementById("progressWrap").hidden && stage.active?.edges?.visible && stage.graphicsFrame?.drawCalls > 0;
+    return document.getElementById("progressWrap").hidden && stage.active && (!stage.active.hasCadEdges || stage.active.edges?.visible) && stage.graphicsFrame?.drawCalls > 0;
   }, null, { timeout: 60_000 });
   await rest();
 }
@@ -66,9 +66,9 @@ async function makeAssembly() {
   const jsonLength = box.readUInt32LE(12);
   const gltf = JSON.parse(box.subarray(20, 20 + jsonLength).toString());
   gltf.buffers[0].uri = `data:application/octet-stream;base64,${box.subarray(28 + jsonLength).toString("base64")}`;
-  gltf.nodes = Array.from({ length: 144 }, (_, index) => ({ mesh: 0, translation: [index % 12 * 1.4, Math.floor(index / 12) * 1.4, 0] }));
+  gltf.nodes = Array.from({ length: 288 }, (_, index) => ({ mesh: 0, translation: [index % 12 * 1.4, Math.floor(index / 12) * 1.4, 0] }));
   gltf.scenes[gltf.scene].nodes = gltf.nodes.map((_, index) => index);
-  return { name: "144-part.gltf", mimeType: "model/gltf+json", buffer: Buffer.from(JSON.stringify(gltf)) };
+  return { name: "288-part.gltf", mimeType: "model/gltf+json", buffer: Buffer.from(JSON.stringify(gltf)) };
 }
 
 async function compareProfiles() {
@@ -179,6 +179,7 @@ try {
   await page.mouse.move(720, 450);
   await page.mouse.wheel(0, -180);
   const low = await movingFrame();
+  assert(await page.evaluate(() => window.__mzViewer.stage.active.edges.parent.visible), "CAD boundaries remain drawn during reduced navigation");
   assert.deepEqual([low.width, low.height], [1440, 900]);
   const { picked, size } = await page.evaluate(async () => {
     const { stage, capture } = window.__mzViewer;
@@ -260,12 +261,13 @@ try {
   await page.waitForFunction(() => window.__mzViewer.stage.graphicsFrame.drawCalls >= 250);
   await page.mouse.move(720, 450);
   await page.mouse.wheel(0, -130);
-  assert((await movingFrame()).drawCalls < 250, "auto simplifies a high-draw-call assembly on first input");
+  assert.equal((await movingFrame()).width, 1440, "auto lowers resolution on the first input");
   await rest();
-  console.log("✓ automatic navigation on 144 mesh instances");
+  console.log("✓ automatic navigation on 288 mesh instances");
   const assemblyResults = await compareProfiles();
   assert(assemblyResults.quality.drawCalls >= 250 && assemblyResults.performance.drawCalls >= 140);
-  assert(assemblyResults.performance.drawCalls < assemblyResults.quality.drawCalls);
+  assert.equal(assemblyResults.performance.drawCalls, assemblyResults.quality.drawCalls);
+  assert(assemblyResults.performance.pixels < assemblyResults.quality.pixels);
   console.table(assemblyResults);
 
   const model = arg("model");

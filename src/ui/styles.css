@@ -248,10 +248,22 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 .entities-heading small { color: var(--muted); font-size: 9px; margin-left: 8px; }
 #entitySearch { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: #090f1590; color: var(--text); font-size: 16px; padding: 8px 12px; margin: 8px 0; }
 .entity-list { list-style: none; padding: 0; margin: 0; max-height: min(360px, calc(100dvh - 360px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.entity-row { display: flex; align-items: center; border-radius: 10px; padding-left: 10px; }
+.entity-list ul { list-style: none; padding: 0; margin: 0; }
+.entity-row { display: flex; align-items: center; border-radius: 10px; padding-left: calc(4px + min(var(--depth, 0), 8) * 10px); }
 .entity-row.selected { background: #78aeff20; color: #a8caff; }
 .entity-row.muted .entity-name { opacity: .45; }
-.entity-name { flex: 1; min-width: 0; min-height: 44px; padding: 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: transparent; font-size: 12px; }
+.entity-branch, .entity-name { flex: 1; min-width: 0; min-height: 44px; padding: 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: transparent; font-size: 12px; }
+@media (min-width: 601px) and (min-height: 501px) {
+  .entities-panel:has(.entity-branch) { width: min(370px, 42vw); }
+}
+.entity-branch, .entity-name { display: flex; align-items: center; gap: 4px; }
+.entity-row button > span { overflow: hidden; text-overflow: ellipsis; }
+.entity-row button > small { color: var(--muted); font-size: 10px; flex: none; }
+.entity-branch { font-weight: 600; }
+.entity-list:has(.entity-branch) .entity-name::before { content: ""; flex: none; width: 12px; }
+.entity-branch::before { content: "▸"; flex: none; width: 12px; }
+.entity-branch[aria-expanded="true"]::before { content: "▾"; }
+.entity-row.muted .entity-branch { opacity: .55; }
 .entity-row .icon-btn { width: 38px; }
 .entities-actions { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 8px; }
 .entities-actions .text-btn { font-size: 11px; }

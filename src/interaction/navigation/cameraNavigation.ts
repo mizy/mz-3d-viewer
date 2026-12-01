@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { ViewDepthBounds } from "./viewDepthBounds";
 import { ControllerHost, type ControllerKind } from "./controller";
 
 export type StandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
@@ -41,6 +42,7 @@ export class CameraNavigation {
   private readonly perspectiveCamera: THREE.PerspectiveCamera;
   private readonly orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
   private projection: Projection = "perspective";
+  private readonly viewDepth = new ViewDepthBounds();
   private viewTransition: {
     started: number;
     fromRotation: THREE.Quaternion;
@@ -117,8 +119,6 @@ export class CameraNavigation {
       this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
       this.applyZoom(zoom);
     }
-    this.camera.near = Math.max(radius / 1000, 0.01);
-    this.camera.far = Math.max(distance, fromDistance) + radius * 20;
     this.camera.updateProjectionMatrix();
     this.host.onFrameBounds(sphere.center.x, box.min.y, sphere.center.z);
     this.controls.update();
@@ -167,8 +167,6 @@ export class CameraNavigation {
       this.applyZoom(zoom);
       this.controls.update();
     }
-    this.camera.near = Math.max(radius / 1000, 0.01);
-    this.camera.far = Math.max(distance, fromDistance) + radius * 20;
     this.camera.updateProjectionMatrix();
     this.controls.syncCamera();
   }
@@ -236,9 +234,6 @@ export class CameraNavigation {
       next.position.copy(this.controls.target).addScaledVector(direction.normalize(), distance);
     }
 
-    const radius = this.viewRadius();
-    next.near = Math.max(radius / 1000, 0.01);
-    next.far = next.position.distanceTo(this.controls.target) + radius * 20;
     next.updateProjectionMatrix();
 
     this.projection = projection;
@@ -246,6 +241,27 @@ export class CameraNavigation {
     this.camera = next;
     this.controls.setCamera(next);
     this.controls.update();
+  }
+
+  /** @entry Fit depth to model bounds clipped to the current viewport. */
+  updateDepthRange(bounds: readonly THREE.Box3[]): void {
+    const camera = this.camera;
+    this.viewDepth.update(camera, bounds);
+    const { near: visibleNear, far: visibleFar } = this.viewDepth;
+    if (visibleFar <= 0) return;
+    const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * 0.01, visibleFar * 1e-5, 1e-7);
+    const far = visibleFar + margin;
+    const orthographic = isOrthographic(camera);
+    const floor = orthographic ? 0 : Math.min(0.001, far * 1e-6);
+    // Leave visible faces clear of depth zero, where float depth-bias units get very small.
+    // Cap the padding so a nearly touching front bound keeps a useful near plane.
+    const front = Math.max(0, visibleNear);
+    const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * 0.025), front * 0.05);
+    const near = Math.max(floor, front - frontPadding);
+    if (camera.near === near && camera.far === far) return;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
   }
 
   /** A sphere containing everything worth framing; the fallback matches the empty scene's grid. */

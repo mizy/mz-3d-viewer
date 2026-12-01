@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { SurfaceDataset } from "../../data/catalog/dataset";
-import type { SurfacePart } from "../../data/arrays/surface";
+import type { AssemblyEntry, SurfacePart } from "../../data/arrays/surface";
 import type { ParsedModel } from "../../loaders/mesh/types";
 import { partMeshes } from "./explode";
 
@@ -15,6 +15,18 @@ function xyz(attribute: Attribute): Float32Array {
     array[i * 3 + 2] = attribute.getZ(i);
   }
   return array;
+}
+
+function scenePath(mesh: THREE.Mesh, root: THREE.Object3D): AssemblyEntry[] | undefined {
+  const parents: AssemblyEntry[] = [];
+  for (let node = mesh.parent; mesh !== root && node; node = node.parent) {
+    if (node.name || (node !== root && node.children.length > 1)) parents.push({ id: node.id, name: node.name });
+    if (node === root) break;
+  }
+  if (!parents.length) return undefined;
+  parents.reverse();
+  parents.push({ id: mesh.id, name: mesh.name });
+  return parents;
 }
 
 /** Import adapter for Three codecs. Keep render hierarchy and materials alongside a local-space CPU surface catalog. */
@@ -36,7 +48,7 @@ export function importedSurfaceData(model: ParsedModel): SurfaceDataset {
     }
     const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const tint = material && "color" in material && material.color instanceof THREE.Color ? material.color : null;
-    return { ...buffers, name: mesh.name, localToModel: mesh.matrixWorld.toArray(),
+    return { ...buffers, name: mesh.name, assemblyPath: scenePath(mesh, model.root), localToModel: mesh.matrixWorld.toArray(),
       instanceMatrices: mesh instanceof THREE.InstancedMesh && mesh.instanceMatrix.array instanceof Float32Array ? mesh.instanceMatrix.array.subarray(0, mesh.count * 16) : undefined, faceRanges: new Uint32Array(0), color: tint ? [tint.r, tint.g, tint.b] : [1, 1, 1] };
   });
   return { format: model.format, parts, warnings: model.warnings, sourceUnit: model.sourceUnit };
