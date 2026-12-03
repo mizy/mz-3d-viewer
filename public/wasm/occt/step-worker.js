@@ -45,46 +45,45 @@ function megabytes(bytes) {
 }
 
 /**
- * Pulls the Wasm here instead of letting the glue fetch it, so the download has real
- * byte progress. The bytes are handed to the module as `wasmBinary`; a failed fetch falls back
- * to the glue's own locateFile path so an unusual cache or MIME setup cannot break importing.
+ * Observe download progress as the compiler consumes the response. Hosts serving a
+ * generic binary content type can still supply bytes to the same Emscripten glue.
  */
-async function fetchEngineBytes() {
+async function fetchEngineOptions() {
   const url = new URL("occt-import-js.wasm", self.location.href).href;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error("HTTP " + response.status);
   }
   const total = Number(response.headers.get("content-length") || 0);
-  if (response.body === null) {
+  if (!response.body || typeof TransformStream !== "function") {
     const buffer = await response.arrayBuffer();
-    progress("download", null, "加载 OpenCascade 引擎 " + megabytes(buffer.byteLength));
-    return buffer;
+    progress("download", 1, "加载 OpenCascade 引擎 " + megabytes(buffer.byteLength));
+    return { mode: "buffer", module: { wasmBinary: buffer } };
   }
-  const reader = response.body.getReader();
-  const chunks = [];
+  const contentType = response.headers.get("content-type");
   let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  const body = response.body.pipeThrough(new TransformStream({
+    transform(bytes, controller) {
+      received += bytes.byteLength;
+      const size = megabytes(received) + (total > 0 ? " / " + megabytes(total) : "");
+      progress("download", total > 0 ? Math.min(received / total, 0.99) : null, "加载 OpenCascade 引擎 " + size);
+      controller.enqueue(bytes);
+    },
+    flush() {
+      progress("download", 1, "加载 OpenCascade 引擎 " + megabytes(received));
     }
-    chunks.push(value);
-    received += value.byteLength;
-    if (total > 0) {
-      progress("download", Math.min(received / total, 0.99), "加载 OpenCascade 引擎 " + megabytes(received) + " / " + megabytes(total));
-    } else {
-      progress("download", null, "加载 OpenCascade 引擎 " + megabytes(received));
-    }
+  }));
+  if (contentType === "application/wasm" && typeof WebAssembly.compileStreaming === "function") {
+    const compiled = await WebAssembly.compileStreaming(new Response(body, { headers: { "Content-Type": contentType } }));
+    return { mode: "stream", module: {
+      instantiateWasm(imports, receive) {
+        const instance = new WebAssembly.Instance(compiled, imports);
+        receive(instance, compiled);
+        return instance.exports;
+      }
+    } };
   }
-  progress("download", 1, "加载 OpenCascade 引擎 " + megabytes(received));
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes.buffer;
+  return { mode: "buffer", module: { wasmBinary: await new Response(body).arrayBuffer() } };
 }
 
 function loadEngine() {
@@ -105,10 +104,9 @@ function loadEngine() {
       }
     }
   };
-  enginePromise = fetchEngineBytes()
-    .then((wasmBinary) => occtimportjs({ ...options, wasmBinary }))
-    .catch(() => occtimportjs(options))
-    .then((engine) => ({ engine, logs }));
+  enginePromise = fetchEngineOptions()
+    .then(async ({ mode, module }) => ({ engine: await occtimportjs({ ...options, ...module }), logs, mode }))
+    .catch(async () => ({ engine: await occtimportjs(options), logs, mode: "glue" }));
   return enginePromise;
 }
 
@@ -119,31 +117,52 @@ self.onmessage = async (event) => {
     return;
   }
   const { format, file, buffer: legacyBuffer, params, forViewer, streamParts } = event.data;
+  const marks = event.data.profile === true ? {} : null;
+  const started = marks ? performance.now() : 0;
   progress("read", null, "读取文件…");
-  const fileBytes = file ? file.arrayBuffer() : Promise.resolve(legacyBuffer);
+  const input = file ? file.arrayBuffer() : Promise.resolve(legacyBuffer);
+  const fileBytes = marks ? input.then(bytes => {
+    marks.fileReadMs = performance.now() - started;
+    return bytes;
+  }) : input;
   let buffer;
   let engine;
   let logs;
   try {
     if (forViewer && format === "step" && file?.size >= 16 * 1024 * 1024 && self.crypto?.subtle) {
       const bytes = await fileBytes;
+      const lookupStart = marks ? performance.now() : 0;
       const fingerprint = await checkSessionCache(bytes);
+      if (marks) marks.fingerprintAndSessionMs = performance.now() - lookupStart;
       if (fingerprint && event.data.cacheRevision) {
+        const diskStart = marks ? performance.now() : 0;
         try {
           importScripts("cad-disk-cache.js");
           const key = JSON.stringify([1, event.data.cacheRevision, fingerprint, params, !!streamParts]);
           diskCache = await self.openCadDiskCache(key);
           const cached = await diskCache.restore();
           if (cached) {
+            if (marks) {
+              marks.diskRestoreMs = performance.now() - diskStart;
+              post({ type: "load-profile", worker: marks });
+            }
             progress("read", 1, "从磁盘缓存恢复网格");
             for (const text of cached.logs) post({ type: "log", text });
             for (const message of cached.messages) publishMeshes(message);
             return;
           }
         } catch { /* Missing storage or an invalid entry is a regular cache miss. */ }
+        if (marks) marks.diskRestoreMs = performance.now() - diskStart;
       }
     }
-    const [data, loaded] = await Promise.all([fileBytes, loadEngine()]);
+    const engineStart = marks ? performance.now() : 0;
+    const loading = loadEngine();
+    const engineReady = marks ? loading.then(loaded => {
+      marks.engineReadyMs = performance.now() - engineStart;
+      marks.engineLoadMode = loaded.mode;
+      return loaded;
+    }) : loading;
+    const [data, loaded] = await Promise.all([fileBytes, engineReady]);
     buffer = data;
     engine = loaded.engine;
     logs = loaded.logs;
@@ -154,10 +173,12 @@ self.onmessage = async (event) => {
 
   let result;
   try {
+    const importStart = marks ? performance.now() : 0;
     const bytes = new Uint8Array(buffer);
     if (typeof engine.ReadViewerFile === "function") {
       const stream = streamParts ? createMeshStream() : null;
       if (stream) params.onMesh = stream.append;
+      if (marks) params.profile = true;
       result = engine.ReadViewerFile(format, bytes, params, (phase) => {
         if (phase === "transfer") progress("transfer", null, "OpenCascade 转换 CAD 实体");
         else progress("tessellate", null, "OpenCascade 生成三角网格");
@@ -168,6 +189,7 @@ self.onmessage = async (event) => {
       progress("tessellate", null, "OpenCascade 解析和细分");
       result = engine.ReadFile(format, bytes, params);
     }
+    if (marks) marks.engineCallMs = performance.now() - importStart;
   } catch (error) {
     post({ type: "error", error: "CAD 解析失败：" + describe(error) });
     return;
@@ -183,9 +205,16 @@ self.onmessage = async (event) => {
   }
 
   try {
+    const finalStart = marks ? performance.now() : 0;
     const final = prepareMeshes(result.meshes, forViewer, "done");
     remember(final);
+    if (marks) marks.finalAssemblyMs = performance.now() - finalStart;
+    const commitStart = marks ? performance.now() : 0;
     try { await diskCache?.commit(reportedLogs); } catch { /* Quota and write failures do not affect the import. */ }
+    if (marks) {
+      marks.cacheCommitMs = performance.now() - commitStart;
+      post({ type: "load-profile", worker: marks, native: result.profile });
+    }
     publishMeshes(final);
   } catch (error) {
     post({ type: "error", error: "CAD 网格整理失败：" + describe(error) });

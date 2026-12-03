@@ -1,3 +1,9 @@
+import type { RegionGesture } from "../interaction/picking/region";
+import { partsAlongRay } from "../renderer/geometry/partQueries";
+import { partsInRegion } from "../renderer/geometry/regionPick";
+import { SectionDisplay } from "../renderer/geometry/sectionDisplay";
+import type { FaceSection, InspectionDisplay, SectionCut, SectionMode } from "../data/catalog/inspectionView";
+import { faceSectionFromHit, orientedSectionPlane } from "../renderer/geometry/sectionPlane";
 import { inAssembly } from "../data/catalog/assembly";
 import { cadFaceSpans } from "../renderer/geometry/cadFaces";
 import { millimetersPerUnit, type MeasurementUnit } from "../data/catalog/units";
@@ -32,8 +38,7 @@ export type { DisplayStyle } from "../renderer/geometry/appearance";
 export type { ControllerKind } from "../interaction/navigation/controller";
 export type { StandardView, ViewDirection, CameraView, Projection } from "../interaction/navigation/cameraNavigation";
 export { convertLength, type MeasurementUnit } from "../data/catalog/units";
-export type SectionAxis = "x" | "y" | "z";
-export type SectionCut = { axis: SectionAxis; ratio: number; reversed: boolean };
+export type { SectionAxis, SectionCut } from "../data/catalog/inspectionView";
 /** `exact` resolves the 3D point too; hover only needs the part and the CAD face. */
 export type { PickOptions } from "../renderer/geometry/surfacePicker";
 export type { PickMode } from "../interaction/picking/selection";
@@ -65,6 +70,7 @@ export type ModelHandle = {
   parts: ExplodePart[];
   appearance: ModelAppearance;
   selectedPart: number | null;
+  selectedParts: ReadonlySet<number>;
   selectedFace: CadFaceSpan | null;
   selectedEdge: EdgeHit | null;
   explode: number;
@@ -97,6 +103,9 @@ export class Stage {
   /** ClippingGroup is the WebGPU-build way to clip: the planes live in the scene graph. */
   private readonly clippingGroup = new THREE.ClippingGroup();
   private readonly modelEdges = new THREE.Group();
+  private readonly sectionDisplay = new SectionDisplay(() => this.invalidate());
+  private sectionRevision = 0;
+  private sectionPresentation: SectionMode = "clip";
   private readonly viewport: ViewportRenderer;
   private readonly importVisibility = new WeakMap<ModelHandle, Map<string, boolean>>();
   private readonly models: ModelHandle[] = [];
@@ -114,6 +123,7 @@ export class Stage {
   private readonly selectedEdges = new Map<string, EdgeHighlight>();
   private displayStyle: DisplayStyle = "edges";
   private sectionCuts: readonly SectionCut[] = [];
+  private readonly faceSections = new WeakMap<ModelHandle, FaceSection>();
   /** Crosshair on the point the next drag orbits around. */
   private readonly pivotGizmo: PivotGizmo;
   /** Proxy scene and cached id buffer behind every hover and click. */
@@ -148,7 +158,7 @@ export class Stage {
     this.grid = new THREE.GridHelper(400, 40, 0x28413c, 0x19272a);
     this.grid.geometry.computeBoundingBox();
     this.scene.add(this.grid);
-    this.scene.add(this.clippingGroup);
+    this.scene.add(this.clippingGroup, this.sectionDisplay.root);
     this.clippingGroup.add(this.modelEdges);
 
     this.navigation = new CameraNavigation(canvas, this.scene, {
@@ -200,6 +210,7 @@ export class Stage {
       parts: [],
       appearance: createAppearance(parsed.root, this.lighting.surfaceColor, sourceAppearance ? "original" : "gray"),
       get selectedPart() { return selected.current?.partIndex ?? null; },
+      get selectedParts() { return selected.parts; },
       get selectedFace() { return selected.current?.face ?? null; },
       get selectedEdge() { return selected.current?.edge ?? null; },
       explode: 0,
@@ -253,6 +264,7 @@ export class Stage {
       this.updateAppearance(handle);
       this.invalidatePick();
     }
+    if (handle.appearance.ghosted.size) this.prepareGhostTopology(handle);
     this.invalidate();
   }
 
@@ -298,6 +310,7 @@ export class Stage {
       return;
     }
     const handle = this.models[index];
+    if (this.sectionPresentation !== "clip") this.sectionDisplay.reset();
     if (this.hoveredSurface?.modelId === handleId) this.setHoveredSurface(null);
     this.selectedEdges.get(handleId)?.dispose();
     this.selectedEdges.delete(handleId);
@@ -351,6 +364,7 @@ export class Stage {
 
   /** A change the cached id buffer cannot survive: visibility, section planes, part transforms. */
   private invalidatePick(): void {
+    this.sectionRevision++;
     this.picker.invalidate();
   }
 
@@ -397,26 +411,70 @@ export class Stage {
     this.invalidatePick();
   }
 
-  selectPart(index: number | null): void {
+  selectPart(index: number | null, extend = false): void {
     const handle = this.active;
     if (!handle || (index !== null && !handle.parts[index])) return;
-    this.setSelection(handle, index, null, null);
+    if (extend) {
+      if (index !== null) this.togglePartSelection([index]);
+    } else this.selection.select(handle.id, index === null ? null : { partIndex: index, face: null, edge: null });
   }
 
   /** @entry Apply the current inspection mode to a GPU hit. */
-  selectHit(hit: SurfaceHit | null): void {
+  selectHit(hit: SurfaceHit | null, extend = false): void {
     if (hit === null) {
-      this.selectPart(null);
+      this.selectPart(null, extend);
       return;
     }
     const model = this.find(hit.modelId);
     if (model === null || !model.parts[hit.partIndex]) return;
     if (this.store.activeId !== hit.modelId) this.setActive(hit.modelId);
-    this.selection.select(model.id, { partIndex: hit.partIndex, face: hit.face, edge: hit.edge });
+    if (extend) this.togglePartSelection([hit.partIndex]);
+    else this.selection.select(model.id, { partIndex: hit.partIndex, face: hit.face, edge: hit.edge });
   }
 
-  private setSelection(model: ModelHandle, index: number | null, face: CadFaceSpan | null, edge: EdgeHit | null): void {
-    this.selection.select(model.id, index === null ? null : { partIndex: index, face, edge });
+  togglePartSelection(indices: readonly number[]): void {
+    const handle = this.active;
+    if (!handle) return;
+    const valid = indices.filter(index => handle.parts[index]);
+    if (valid.length) this.selection.setParts(handle.id, valid, "toggle");
+  }
+
+  /** @entry Apply left-to-right window or right-to-left crossing selection on the active model. */
+  selectRegion(region: RegionGesture): number[] {
+    const handle = this.active;
+    if (!handle?.root.visible) return [];
+    this.syncDepthRange();
+    this.setHoveredSurface(null);
+    const view = this.pickView();
+    const parts = partsInRegion(handle.parts, view, region);
+    if (region.x1 < region.x0) {
+      const seen = new Set(parts);
+      for (const part of this.sectionDisplay.crossingParts(handle.id, view, region, this.sectionRevision)) {
+        if (!seen.has(part)) { parts.push(part); seen.add(part); }
+      }
+    }
+    this.selection.setParts(handle.id, parts, region.mode);
+    return parts;
+  }
+
+  /** @entry Find the visible scene's part surfaces under a pointer from front to back. */
+  partsAt(clientX: number, clientY: number) {
+    const sources = this.models.flatMap(model => model.root.visible
+      ? model.parts.map(({ mesh }, index) => ({ mesh, index, modelId: model.id })) : []);
+    this.syncDepthRange();
+    const view = this.pickView();
+    const parts = partsAlongRay(sources, view, clientX, clientY).map(hit => ({ ...sources[hit.index], distance: hit.distance }));
+    const section = this.sectionDisplay.pick(clientX, clientY, view.camera, view.viewport, this.sectionRevision);
+    if (!section) return parts;
+    const index = parts.findIndex(part => part.mesh === section.hit.mesh);
+    if (index >= 0 && parts[index].distance <= section.distance) return parts;
+    if (index >= 0) parts.splice(index, 1);
+    parts.push({ modelId: section.hit.modelId, mesh: section.hit.mesh, index: section.hit.partIndex, distance: section.distance });
+    return parts.sort((a, b) => a.distance - b.distance);
+  }
+
+  private pickView() {
+    return { camera: this.camera, viewport: this.canvas.getBoundingClientRect(), planes: this.clippingGroup.clippingPlanes };
   }
 
   setHoveredSurface(hit: SurfaceHit | null): void {
@@ -451,8 +509,13 @@ export class Stage {
 
   private updateAppearance(handle: ModelHandle): void {
     this.invalidate();
-    const mesh = handle.selectedPart === null ? undefined : handle.parts[handle.selectedPart]?.mesh;
-    const selected = mesh === undefined || handle.selectedEdge !== null ? null : { mesh, face: handle.selectedFace };
+    const selected: SurfaceHighlight[] = [];
+    if (handle.selectedEdge === null) {
+      for (const index of handle.selectedParts) {
+        const mesh = handle.parts[index]?.mesh;
+        if (mesh) selected.push({ mesh, face: index === handle.selectedPart ? handle.selectedFace : null });
+      }
+    }
     const hover = this.hoveredSurface?.modelId === handle.id ? this.hoveredSurface : null;
     const hovered = hover?.edge === null ? hover : null;
     applyAppearance(handle.appearance, this.displayStyle, selected, hovered);
@@ -464,7 +527,18 @@ export class Stage {
   async pick(clientX: number, clientY: number, options: PickOptions = {}): Promise<SurfaceHit | null> {
     if (this.models.length === 0) return null;
     this.syncDepthRange();
-    return this.picker.pick(clientX, clientY, options);
+    if (this.sectionPresentation !== "fill" || !this.sectionDisplay.root.visible) return this.picker.pick(clientX, clientY, options);
+    const view = this.pickView();
+    const revision = this.sectionRevision;
+    const section = this.sectionDisplay.pick(clientX, clientY, view.camera, view.viewport, revision);
+    if (!section) return this.picker.pick(clientX, clientY, options);
+    const pose = view.camera.matrixWorld.clone(), projection = view.camera.projectionMatrix.clone();
+    const actual = await this.picker.pick(clientX, clientY, { ...options, exact: true });
+    if (revision !== this.sectionRevision || view.camera !== this.camera || !pose.equals(this.camera.matrixWorld) ||
+      !projection.equals(this.camera.projectionMatrix)) return null;
+    const depth = actual?.localPoint ? -actual.mesh.localToWorld(actual.localPoint.clone()).applyMatrix4(this.camera.matrixWorldInverse).z : Infinity;
+    const hit = section.depth < depth - 1e-6 ? section.hit : actual;
+    return hit && (options.exact ? hit : { ...hit, localPoint: null });
   }
 
   /** @entry Make the surface point under a left press the point the next drag orbits around. */
@@ -534,13 +608,44 @@ export class Stage {
   isolatePart(index: number): void {
     const handle = this.active;
     if (!handle?.parts[index]) return;
+    this.isolateParts(handle, new Set([index]));
+    this.selectPart(index);
+  }
+
+  /** @entry Apply bulk display actions to the active model's selection. */
+  hideSelectedParts(): void {
+    const handle = this.active;
+    if (handle?.selectedParts.size) this.changePartVisibility(handle, [...handle.selectedParts], false);
+  }
+
+  isolateSelectedParts(): void {
+    const handle = this.active;
+    if (handle?.selectedParts.size) this.isolateParts(handle, handle.selectedParts);
+  }
+
+  toggleSelectedGhost(): void {
+    const handle = this.active;
+    if (!handle?.selectedParts.size) return;
+    const meshes = [...handle.selectedParts].map(index => handle.parts[index].mesh);
+    const allGhosted = meshes.every(mesh => handle.appearance.ghosted.has(mesh));
+    for (const mesh of meshes) {
+      if (allGhosted) handle.appearance.ghosted.delete(mesh);
+      else handle.appearance.ghosted.add(mesh);
+    }
+    handle.appearance.applied = null;
+    this.updateAppearance(handle);
+    this.syncEdgeVisibility(handle);
+    this.invalidatePick();
+    if (handle.appearance.ghosted.size) this.prepareGhostTopology(handle);
+  }
+
+  private isolateParts(handle: ModelHandle, indices: ReadonlySet<number>): void {
     if (handle.loading) this.importVisibility.set(handle, new Map([["", false]]));
     this.setHoveredSurface(null);
     this.setVisible(handle.id, true);
-    handle.parts.forEach((part, partIndex) => { part.mesh.visible = partIndex === index; });
+    handle.parts.forEach((part, partIndex) => { part.mesh.visible = indices.has(partIndex); });
     this.invalidate();
     this.invalidatePick();
-    this.selectPart(index);
     this.syncEdgeVisibility(handle);
   }
 
@@ -570,7 +675,7 @@ export class Stage {
       for (let node: THREE.Object3D | null = mesh; node && node !== handle.root; node = node.parent) {
         if (!node.visible) return false;
       }
-      return mesh.visible;
+      return mesh.visible && !handle.appearance.ghosted.has(mesh);
     }).map(({ mesh }) => mesh.matrixWorld));
     for (const line of handle.edges.children) line.visible = visibleMatrices.has(line.matrix);
     this.syncSelectedEdge(handle);
@@ -655,11 +760,16 @@ export class Stage {
         return;
       }
       group.name = `${handle.name}-edges`;
+      group.visible = handle.root.visible && this.displayStyle === "edges";
       handle.edges = group;
       this.modelEdges.add(group);
       if (packed) this.viewport.attachEdgeBatch(handle, group, packed);
       this.syncEdgeVisibility(handle);
       this.invalidatePick();
+      if (handle.appearance.ghosted.size) {
+        handle.appearance.applied = null;
+        this.updateAppearance(handle);
+      }
       this.invalidate();
     }).catch((error: unknown) => {
       if (!abort.signal.aborted) throw error;
@@ -668,6 +778,12 @@ export class Stage {
     });
     handle.edgeBuild = { abort, promise };
     return promise;
+  }
+
+  private prepareGhostTopology(handle: ModelHandle): void {
+    void this.ensureEdges(handle).catch(() => {
+      // A failed optional topology check keeps the source material's sidedness.
+    });
   }
 
   /** @entry Explode only the active model; physical dimensions remain assembled dimensions. */
@@ -724,12 +840,56 @@ export class Stage {
     this.applySection();
   }
 
+  get sections(): readonly SectionCut[] { return this.sectionCuts; }
+
+  get sectionMode(): SectionMode { return this.sectionPresentation; }
+  get sectionStatus() { return this.sectionDisplay.status; }
+
+  /** @entry Change the presentation of the active clipping planes. */
+  setSectionMode(mode: SectionMode): void {
+    if (this.sectionPresentation === mode) return;
+    this.sectionPresentation = mode;
+    this.invalidatePick();
+    this.invalidate();
+  }
+
+  get faceSection(): FaceSection | null {
+    return this.active ? this.faceSections.get(this.active) ?? null : null;
+  }
+
+  setFaceSection(section: FaceSection | null): void {
+    const handle = this.active;
+    if (!handle) return;
+    if (section && handle.parts[section.part]) this.faceSections.set(handle, section);
+    else this.faceSections.delete(handle);
+    this.setHoveredSurface(null);
+    this.applySection();
+  }
+
+  /** @entry Place a section on a CAD face and activate its owning model. */
+  placeFaceSection(hit: SurfaceHit | null): boolean {
+    if (!hit) return false;
+    const model = this.find(hit.modelId);
+    if (!model || model.loading || model.parts[hit.partIndex]?.mesh !== hit.mesh) return false;
+    const section = faceSectionFromHit(hit);
+    if (!section) return false;
+    this.setActive(model.id);
+    this.setFaceSection(section);
+    return true;
+  }
+
   private applySection(): void {
     this.invalidate();
     this.invalidatePick();
     const handle = this.active;
-    if (this.sectionCuts.length === 0 || handle === null || handle.box.isEmpty()) {
+    if (handle === null || handle.box.isEmpty()) {
       this.clippingGroup.clippingPlanes = [];
+      return;
+    }
+    const face = this.faceSection;
+    const mesh = face && handle.parts[face.part]?.mesh;
+    if (face?.enabled && mesh) {
+      this.clippingGroup.clippingPlanes = [orientedSectionPlane(face, mesh, handle.box)];
       return;
     }
     this.clippingGroup.clippingPlanes = this.sectionCuts.map(({ axis, ratio, reversed }) => {
@@ -738,6 +898,49 @@ export class Stage {
       normal[axis] = reversed ? 1 : -1;
       return new THREE.Plane(normal, -normal[axis] * offset);
     });
+  }
+
+  /** @entry Capture the active model's display and selection by stable part index. */
+  captureInspectionDisplay(): InspectionDisplay | null {
+    const handle = this.active;
+    if (!handle || handle.loading) return null;
+    const hidden: number[] = [], ghosted: number[] = [];
+    for (const [index, { mesh }] of handle.parts.entries()) {
+      if (!mesh.visible) hidden.push(index);
+      if (handle.appearance.ghosted.has(mesh)) ghosted.push(index);
+    }
+    return { visible: handle.root.visible, hidden, ghosted, selected: [...handle.selectedParts],
+      explode: handle.explodeTarget === null ? null : handle.explode,
+      cuts: [...this.sectionCuts], faceSection: this.faceSection, sectionMode: this.sectionPresentation };
+  }
+
+  restoreInspectionSelection(indices: readonly number[]): void {
+    const handle = this.active;
+    if (handle && !handle.loading) this.selection.setParts(handle.id, indices.filter(index => handle.parts[index]));
+  }
+
+  restoreInspectionDisplay(display: InspectionDisplay): void {
+    const handle = this.active;
+    if (!handle || handle.loading) return;
+    if (handle.explodeTarget !== display.explode || handle.explode !== (display.explode ?? 0) || handle.explodeTransition) {
+      handle.explodeTransition = null;
+      handle.explodeTarget = display.explode;
+      this.applyExplode(handle, display.explode ?? 0);
+    }
+    const hidden = new Set(display.hidden), ghosted = new Set(display.ghosted);
+    handle.appearance.ghosted.clear();
+    for (const [index, { mesh }] of handle.parts.entries()) {
+      mesh.visible = !hidden.has(index);
+      if (ghosted.has(index)) handle.appearance.ghosted.add(mesh);
+    }
+    handle.appearance.applied = null;
+    this.setVisible(handle.id, display.visible);
+    this.setSectionMode(display.sectionMode ?? "clip");
+    this.setSections(display.cuts);
+    this.setFaceSection(display.faceSection);
+    this.restoreInspectionSelection(display.selected);
+    this.syncEdgeVisibility(handle);
+    if (ghosted.size) this.prepareGhostTopology(handle);
   }
 
   fitToActive(animate = false): void {
@@ -814,6 +1017,8 @@ export class Stage {
 
   private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
     this.syncDepthRange();
+    this.sectionDisplay.sync({ revision: this.sectionRevision, mode: this.sectionPresentation,
+      width: this.edgeWidth, planes: this.clippingGroup.clippingPlanes, models: this.models });
     this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());
     return this.viewport.draw({ scene: this.scene, camera: this.camera,
       models: this.models, style: this.displayStyle, pixelRatio: ratio, reduced });
@@ -834,6 +1039,7 @@ export class Stage {
     this.gestures.abort();
     this.frameLoop.dispose();
     this.viewport.dispose();
+    this.sectionDisplay.dispose();
     this.onRender = null;
     this.environment.dispose();
     for (const handle of [...this.models]) this.removeModel(handle.id);

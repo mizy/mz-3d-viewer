@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { disposeObject } from "../frames/dispose";
-import { cadFaceSpans } from "./cadFaces";
+import { cadFaceSpans, noteClosedCadSurface } from "./cadFaces";
 import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
 import type { EdgeGroups, EdgeRequest, EdgeResponse, EdgeSegments } from "./protocol";
 
@@ -144,7 +144,8 @@ export async function createEdges(root: THREE.Object3D, options: EdgeOptions): P
       signal.throwIfAborted();
       let buffer = buffers.get(mesh.geometry);
       if (buffer === undefined) {
-        const { positions, groups } = results.get(mesh.geometry)!;
+        const { positions, groups, closedOutward } = results.get(mesh.geometry)!;
+        if (closedOutward) noteClosedCadSurface(mesh.geometry);
         if (positions.length === 0) {
           buffer = null;
         } else {

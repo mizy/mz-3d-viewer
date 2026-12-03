@@ -31,7 +31,7 @@ export class EntityRows {
   private selected: number | null = null;
 
   constructor(readonly model: ModelHandle, private readonly stage: Stage,
-    private readonly actions: { menu: PresentMenu; renderTree(): void; refresh(): void }) {}
+    private readonly actions: { menu: PresentMenu; renderTree(): void; refresh(): void; multiSelect(): boolean }) {}
 
   render(list: HTMLElement, query: string): boolean {
     this.tree.append(this.model.data.parts);
@@ -93,9 +93,11 @@ export class EntityRows {
       eye.setAttribute("aria-label", eye.title);
       eye.setAttribute("aria-pressed", String(visible));
       header.classList.toggle("muted", visible === false);
-      header.classList.toggle("selected", part !== undefined && this.selected === part.index);
+      const selected = part ? this.model.selectedParts.has(part.index)
+        : item.kind === "assembly" && item.members.every(index => this.model.selectedParts.has(index));
+      header.classList.toggle("selected", selected);
       if (part) {
-        label.setAttribute("aria-pressed", String(this.selected === part.index));
+        label.setAttribute("aria-pressed", String(selected));
       } else if (item.kind === "assembly") {
         const defaultOpen = expandToFork || (item.children.length === 1 && item.children[0].kind === "assembly");
         const open = query ? !this.foldedMatches.has(item.key) : this.expanded.get(item.key) ?? defaultOpen;
@@ -135,7 +137,10 @@ export class EntityRows {
     const row: Row = { item: element, header, label, text, occurrence, eye };
     if (part) {
       label.dataset.part = String(part.index);
-      label.onclick = () => { this.stage.selectPart(part.index); this.actions.refresh(); };
+      label.onclick = event => {
+        this.stage.selectPart(part.index, this.isAdditive(event));
+        this.actions.refresh();
+      };
       const fit = document.createElement("button");
       fit.type = "button";
       fit.className = "icon-btn";
@@ -147,7 +152,12 @@ export class EntityRows {
     } else if (item.kind === "assembly") {
       row.children = document.createElement("ul");
       element.append(row.children);
-      label.onclick = () => {
+      label.onclick = event => {
+        if (this.isAdditive(event)) {
+          this.stage.togglePartSelection(item.members);
+          this.actions.refresh();
+          return;
+        }
         const open = label.getAttribute("aria-expanded") !== "true";
         if (!this.filter) this.expanded.set(item.key, open);
         else if (open) this.foldedMatches.delete(item.key);
@@ -174,5 +184,8 @@ export class EntityRows {
         title: label.title, items, origin: label });
     };
     return row;
+  }
+  private isAdditive(event: MouseEvent): boolean {
+    return this.actions.multiSelect() || event.shiftKey || event.metaKey || event.ctrlKey;
   }
 }

@@ -2,6 +2,7 @@
 // The normal upstream exports are kept available for geometry comparisons.
 #include <cstdint>
 #include <vector>
+#include "viewer-profile.hpp"
 
 template <typename T>
 static emscripten::val CopyToJS (const std::vector<T>& values)
@@ -98,23 +99,34 @@ static emscripten::val ReadViewerFile (const std::string& format, const emscript
     using emscripten::val;
     val result = val::object ();
     result.set ("success", false);
+    ViewerProfile timings;
+    const bool recordProfile = !options.isUndefined () && !options.isNull () && options["profile"].isTrue ();
+    ViewerProfile* profile = recordProfile ? &timings : nullptr;
     ImporterPtr importer;
-    if (format == "step") importer = std::make_shared<ImporterStep> (true);
+    if (format == "step") importer = std::make_shared<ImporterStep> (true, profile);
     else if (format == "iges") importer = std::make_shared<ImporterIges> ();
     else if (format == "brep") importer = std::make_shared<ImporterBrep> ();
     else return result;
 
     const std::size_t bytes = buffer["length"].as<std::size_t> ();
     ImportParams params = GetImportParams (options);
+    params.profile = profile;
     params.exportAssemblyPaths = true;
     params.stepProducts = format == "step";
     params.meshPartsSeparately = format == "step" && bytes >= 64 * 1024 * 1024 &&
         params.linearDeflectionType == ImportParams::LinearDeflectionType::AbsoluteValue;
     onPhase (std::string ("transfer"));
     {
+        const double copyStart = profile ? ViewerNowMs () : 0;
         std::vector<std::uint8_t> file (bytes);
         val (emscripten::typed_memory_view (file.size (), file.data ())).call<void> ("set", buffer);
+        if (profile) {
+            profile->inputCopyMs = ViewerNowMs () - copyStart;
+            profile->heapAfterCopy = ViewerHeapBytes ();
+        }
+        const double loadStart = profile ? ViewerNowMs () : 0;
         if (importer->LoadFile (file, params) != Importer::Result::Success) return result;
+        if (profile) profile->loadDocumentMs = ViewerNowMs () - loadStart;
     }
 
     onPhase (std::string ("mesh"));
@@ -122,11 +134,33 @@ static emscripten::val ReadViewerFile (const std::string& format, const emscript
     const val onMesh = params.meshPartsSeparately ? options["onMesh"] : val::undefined ();
     const bool stream = params.meshPartsSeparately && onMesh.typeOf ().as<std::string> () == "function";
     unsigned int index = 0;
+    const double meshStart = profile ? ViewerNowMs () : 0;
     EnumerateNodeMeshes (importer->GetRootNode (), [&] (const Mesh& mesh) {
+        const double exportStart = profile ? ViewerNowMs () : 0;
         val output = WriteViewerMesh (mesh);
-        if (stream) onMesh (output);
-        else meshes.set (index++, output);
+        if (profile) profile->meshExportMs += ViewerNowMs () - exportStart;
+        if (stream) {
+            const double chunkStart = profile ? ViewerNowMs () : 0;
+            onMesh (output);
+            if (profile) profile->chunkCallbackMs += ViewerNowMs () - chunkStart;
+        } else meshes.set (index++, output);
     });
+    if (profile) {
+        val data = val::object ();
+        data.set ("inputCopyMs", profile->inputCopyMs);
+        data.set ("stepReadMs", profile->stepReadMs);
+        data.set ("cadTransferMs", profile->cadTransferMs);
+        data.set ("loadDocumentMs", profile->loadDocumentMs);
+        data.set ("meshLoopMs", ViewerNowMs () - meshStart);
+        data.set ("nativeTessellationMs", profile->nativeTessellationMs);
+        data.set ("meshExportMs", profile->meshExportMs);
+        data.set ("chunkCallbackMs", profile->chunkCallbackMs);
+        data.set ("heapAfterCopy", profile->heapAfterCopy);
+        data.set ("heapAfterRead", profile->heapAfterRead);
+        data.set ("heapAfterTransfer", profile->heapAfterTransfer);
+        data.set ("heapAfterMesh", ViewerHeapBytes ());
+        result.set ("profile", data);
+    }
     result.set ("success", true);
     result.set ("meshes", meshes);
     return result;

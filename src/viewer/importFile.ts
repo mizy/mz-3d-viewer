@@ -9,7 +9,7 @@ import { disposeObject } from "../renderer/frames/dispose";
 export async function importFile({ file, files, signal, stage, quality, report, refresh, streaming, syncCamera }: {
   file: File; files: File[]; signal: AbortSignal; stage: Stage; quality: CadQuality;
   report: ProgressReporter; refresh(): void; streaming(value: boolean): void; syncCamera(): void;
-}): Promise<ParsedModel> {
+}): Promise<{ model: ParsedModel; handle: ModelHandle }> {
   const preview: { handle?: ModelHandle; fitted?: CameraView } = {};
   const previous = stage.active;
   const previousView = stage.captureCameraView();
@@ -47,13 +47,14 @@ export async function importFile({ file, files, signal, stage, quality, report, 
       if (!preview.handle) disposeObject(model.root);
       signal.throwIfAborted();
     }
-    if (preview.handle) stage.finishCadImport(preview.handle);
-    else {
-      const handle = stage.addModel(model, file.name);
-      stage.setBytes(handle.id, file.size);
-      stage.fitToActive();
+    if (preview.handle) {
+      stage.finishCadImport(preview.handle);
+      return { model, handle: preview.handle };
     }
-    return model;
+    const handle = stage.addModel(model, file.name);
+    stage.setBytes(handle.id, file.size);
+    stage.fitToActive();
+    return { model, handle };
   } catch (error) {
     if (preview.handle && stage.modelList.includes(preview.handle)) {
       const wasActive = stage.active === preview.handle;

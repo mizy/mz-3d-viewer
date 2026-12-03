@@ -15,6 +15,7 @@ const files = paths.length ? paths : [sample("step/cube-10x10.stp"), sample("ste
 const directory = option("engine") ??
   new URL("../../public/wasm/occt", import.meta.url).pathname;
 const referenceDirectory = option("reference-engine");
+const profile = args.includes("--profile");
 const temp = await mkdtemp(join(tmpdir(), "mz-test-occt-"));
 
 function formatOf(path) {
@@ -47,6 +48,7 @@ function compareViewer(reference, candidate) {
   for (const [index, expected] of reference.meshes.entries()) {
     const actual = candidate.meshes[index];
     assert.equal(actual.name, expected.name, `mesh ${index} name`);
+    assert.deepEqual(actual.assemblyPath, expected.assemblyPath, `mesh ${index} assembly path`);
     assert.deepEqual(actual.color, expected.color, `mesh ${index} color`);
     for (const field of ["position", "normal", "index", "faceRanges", "colors"]) {
       const actualArray = actual[field];
@@ -73,7 +75,9 @@ function runViewer(engine, format, input, params, name) {
   let transferMs = 0;
   const streamed = [];
   const stream = name === "candidate" && args.includes("--stream");
-  const options = stream ? { ...params, onMesh: (mesh) => streamed.push(mesh) } : params;
+  const options = { ...params };
+  if (stream) options.onMesh = (mesh) => streamed.push(mesh);
+  if (profile) options.profile = true;
   const result = engine.ReadViewerFile(format, input, options, (phase) => {
     if (phase === "mesh") {
       transferMs = Math.round(performance.now() - start);
@@ -90,7 +94,12 @@ function runViewer(engine, format, input, params, name) {
     assert(result.success);
     assert(triangles > 0, "the engine produced renderable surfaces");
   }
+  if (profile && name === "candidate" && result.success) {
+    assert(Number.isFinite(result.profile?.loadDocumentMs) && Number.isFinite(result.profile?.nativeTessellationMs),
+      "the candidate engine reports native import phases");
+  }
   console.log({ engine: name, totalMs, transferMs, meshMs: totalMs - transferMs, parts: result.meshes?.length ?? 0, triangles });
+  if (result.profile) console.log(result.profile);
   return result;
 }
 
@@ -130,7 +139,7 @@ try {
     const result = runViewer(optimized, format, input, params, "candidate");
     if (previous) {
       compareViewer(previous, result);
-      console.log("✓ identical viewer mesh names, solid and face colors, positions, normals, indices and face ranges");
+      console.log("✓ identical viewer mesh names, assembly paths, solid and face colors, positions, normals, indices and face ranges");
     }
     if (stock) {
       const referenceStart = performance.now();
@@ -143,6 +152,11 @@ try {
   }
   if (stock && paths.length === 0) {
     const cube = await readFile(sample("step/cube-10x10.stp"));
+    for (const options of [null, undefined]) {
+      const defaults = optimized.ReadViewerFile("step", cube, options, () => {});
+      assert(defaults.success && defaults.profile === undefined);
+      compareStock(stock.ReadFile("step", cube, options), defaults);
+    }
     const padded = Buffer.concat([cube, Buffer.alloc(64 * 2 ** 20, 32)]);
     const params = { linearUnit: "millimeter", linearDeflectionType: "absolute_value", linearDeflection: 0.2, angularDeflection: 0.5 };
     const partitioned = optimized.ReadViewerFile("step", padded, params, () => {});

@@ -20,10 +20,11 @@ async function openPage(context) {
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("response", (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
-  await page.addInitScript(threads => {
+  await page.addInitScript(({ threads, profiling }) => {
     window.cadMessages = [];
     window.Worker = class extends Worker {
       postMessage(message, ...args) {
+        if (profiling && message.format === "step" && message.params) message.profile = true;
         if (threads && message.format === "step" && message.params) {
           message.params.parallelMeshing = threads === "4";
           message.cacheRevision = null;
@@ -33,14 +34,14 @@ async function openPage(context) {
       constructor(url, options) {
         super(url, options);
         if (String(url).includes("step-worker.js")) this.addEventListener("message", ({ data }) => {
-          if (data.type === "timings") window.cadMessages.push(data);
+          if (data.type === "timings" || data.type === "load-profile") window.cadMessages.push(data);
           if (["progress", "chunk", "done", "fingerprint"].includes(data.type)) {
             window.cadMessages.push({ type: data.type, stage: data.stage, label: data.label, time: performance.now() });
           }
         });
       }
     };
-  }, arg("mesh-threads"));
+  }, { threads: arg("mesh-threads"), profiling: process.argv.includes("--profile") });
   if (process.argv.includes("--legacy-picks")) await page.addInitScript(() => {
     const request = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = function(options) {
@@ -129,9 +130,11 @@ async function load(page, file, waitForEdges = false, inspectStream = false) {
   const mesh = messages.find(({ stage }) => stage === "tessellate")?.time;
   const done = messages.find(({ type }) => type === "done")?.time;
   const profile = messages.find(message => message.type === "timings");
+  const phases = messages.find(message => message.type === "load-profile");
   if (arg("mesh-threads") && mesh !== undefined) assert(profile && Number.isFinite(profile.heapBytes), "instrumented pthread engine required");
   if (arg("mesh-threads") && mesh !== undefined) assert.equal(profile.meshThreadCount, Number(arg("mesh-threads")));
-  return { meshThreadCount: profile?.meshThreadCount, nativeMeshingMs: profile?.meshingMs, wasmHeapBytes: profile?.heapBytes, openMs: first.ms, initialParts: first.parts, initialTriangles: first.triangles, completeMs: full.ms,
+  return { meshThreadCount: profile?.meshThreadCount, nativeMeshingMs: profile?.meshingMs, wasmHeapBytes: profile?.heapBytes,
+    workerPhases: phases?.worker, nativePhases: phases?.native, openMs: first.ms, initialParts: first.parts, initialTriangles: first.triangles, completeMs: full.ms,
     edgeReadyMs: waitForEdges ? elapsed : undefined,
     convertMs: begin !== undefined && mesh !== undefined ? Math.round(mesh - begin) : undefined,
     meshMs: done !== undefined && mesh !== undefined ? Math.round(done - mesh) : undefined,
@@ -292,6 +295,77 @@ async function verifyBatches(page) {
       details: (stage.picker?.scene ?? stage.pickScene).detailGeometry.size, selected, hidden: hidden === null,
       visible: model.parts.every(({ mesh }) => mesh.visible) };
   });
+}
+
+async function checkEdgeVisibility(page) {
+  const result = await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const model = stage.active;
+    const batches = stage.viewport.edgeBatches;
+    const batch = batches.get(model);
+    if (!batch) throw Error("the model has no packed CAD boundaries");
+    const matrices = new Set(batch.members.map(line => line.matrixWorld));
+    const members = model.parts.flatMap(({ mesh }, index) => matrices.has(mesh.matrixWorld) ? [index] : []);
+    stage.setGraphicsMode("quality");
+    stage.setStandardView("iso", false);
+    await stage.setDisplayStyle("edges");
+    stage.showAllParts();
+    stage.selectPart(null);
+    async function compare() {
+      const image = await stage.captureNextFrame();
+      const packed = stage.graphicsFrame.drawCalls;
+      const geometry = batch.line.geometry;
+      const attribute = geometry.getAttribute("instanceStart").data;
+      const version = attribute.version;
+      await stage.captureNextFrame();
+      if (batch.line.geometry !== geometry || attribute.version !== version) throw Error("unchanged visibility uploads line positions again");
+      const visible = batch.members.filter(line => line.visible);
+      let count = 0;
+      let exact = true;
+      if (visible.length >= 2) {
+        for (const line of visible) {
+          const source = line.geometry.getAttribute("instanceStart").data.array;
+          for (const coordinate of source) if (attribute.array[count++] !== coordinate) exact = false;
+        }
+        exact &&= count === geometry.instanceCount * 6;
+      }
+      batches.delete(model);
+      try {
+        const reference = await stage.captureNextFrame();
+        return { packed, individual: stage.graphicsFrame.drawCalls, exact, image, reference };
+      } finally { batches.set(model, batch); }
+    }
+    const full = await stage.captureNextFrame();
+    const all = await compare();
+    stage.restoreInspectionSelection(members.slice(0, 3));
+    stage.isolateSelectedParts();
+    stage.selectPart(null);
+    const compact = await compare();
+    stage.showAllParts();
+    stage.setPartVisible(members[0], false);
+    const hidden = await compare();
+    stage.showAllParts();
+    stage.restoreInspectionSelection(members.filter((_, index) => index % 3 === 1));
+    stage.hideSelectedParts();
+    stage.selectPart(null);
+    const scattered = await compare();
+    stage.isolatePart(members[0]);
+    stage.selectPart(null);
+    const isolated = await compare();
+    stage.showAllParts();
+    return { all, compact, hidden, scattered, isolated, restored: full === await stage.captureNextFrame() };
+  });
+  const draws = Object.fromEntries(["all", "compact", "hidden", "scattered", "isolated"].map(name =>
+    [name, { packed: result[name].packed, individual: result[name].individual, sameSegments: result[name].exact }]));
+  console.log("CAD boundary draws", draws);
+  for (const name of ["all", "compact", "hidden", "scattered", "isolated"]) {
+    await compareViewportPngs(page, result[name].reference, result[name].image, `CAD boundaries ${name}`);
+  }
+  for (const name of ["all", "compact", "hidden", "scattered"]) {
+    assert(result[name].packed < result[name].individual, `${name} CAD boundaries stay batched`);
+    assert(result[name].exact, `${name} edge batches use the original visible segments in order`);
+  }
+  assert(result.restored, "restoring all parts recovers the original image");
 }
 
 async function checkDiskRecovery(context, file) {
@@ -484,6 +558,10 @@ async function measureMemberStates(page) {
 // pixels and report every discrepancy. The separated-cube fixture below requires exact images.
 async function compareInspectionImage(page, referencePath, current, label) {
   const baseline = "data:image/png;base64," + (await readFile(referencePath)).toString("base64");
+  await compareViewportPngs(page, baseline, current, label);
+}
+
+async function compareViewportPngs(page, baseline, current, label) {
   const result = await page.evaluate(async ([baseline, current]) => {
     const [first, second] = await Promise.all([baseline, current].map(async url => {
       const image = new Image();
@@ -563,6 +641,7 @@ try {
     if (shared !== null) assert(shared, "the rendered CAD parts borrow the canonical CPU arrays");
     if (offline) assert(cold.parsed && cold.triangles > 0, "the real STEP parsed from the cached engine while offline");
     if (process.argv.includes("--measure-picks")) console.log("Exact picks", await measurePickCost(real));
+    if (process.argv.includes("--check-edge-visibility")) await checkEdgeVisibility(real);
     if (process.argv.includes("--member-states")) {
       const states = await measureMemberStates(real);
       const { captures, ...metrics } = states;
@@ -586,6 +665,7 @@ try {
           assert.equal(states.pick[key].triangles, before.pick[key].triangles);
         }
         assert.equal(states.geometry, before.geometry);
+        if (before.assembly !== undefined) assert.equal(states.assembly, before.assembly, "assembly paths match the baseline");
         for (const name of ["all", "hidden", "scattered", "selected", "restored"]) {
           if (name === "all" || name === "restored") assert.equal(states[name].pixels, before[name].pixels, name + " image");
           else await compareInspectionImage(real, reference + "." + name + ".png", captures[name], name);

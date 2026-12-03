@@ -29,9 +29,14 @@ export function buildCadEdges({ positions, indices, faces }: EdgeRequest): EdgeS
     return id;
   };
   const stride = positionCount + 1;
+  let consistent = true;
   function toggleBoundary(local: Map<number, Boundary>, a: number, b: number, first: number, second: number, face: number): void {
     const pair = a < b ? a * stride + b : b * stride + a;
-    if (!local.delete(pair)) local.set(pair, { a, b, first, second, faces: [face] });
+    const previous = local.get(pair);
+    if (previous) {
+      if (previous.a === a) consistent = false;
+      local.delete(pair);
+    } else local.set(pair, { a, b, first, second, faces: [face] });
   }
   for (const [face, { start, count }] of faces.entries()) {
     const local = new Map<number, Boundary>();
@@ -48,12 +53,16 @@ export function buildCadEdges({ positions, indices, faces }: EdgeRequest): EdgeS
     for (const [pair, boundary] of local) {
       const previous = boundaries.get(pair);
       if (previous === undefined) boundaries.set(pair, boundary);
-      else previous.faces.push(face);
+      else {
+        if (previous.a === boundary.a) consistent = false;
+        previous.faces.push(face);
+      }
     }
   }
 
   const byFaces = new Map<string, Map<number, Boundary[]>>();
   for (const boundary of boundaries.values()) {
+    if (boundary.faces.length !== 2) consistent = false;
     const facePair = boundary.faces.join(",");
     let byVertex = byFaces.get(facePair);
     if (byVertex === undefined) byFaces.set(facePair, byVertex = new Map());
@@ -98,9 +107,25 @@ export function buildCadEdges({ positions, indices, faces }: EdgeRequest): EdgeS
       for (const boundary of adjacent) if (!visited.has(boundary)) walk(boundary, vertex);
     }
   }
-  return { positions: packed, groups: { starts: Uint32Array.from(starts), groupBySegment } };
+  const closedOutward = consistent && signedVolume(positions, indices, vertexCount) > 0;
+  return { positions: packed, groups: { starts: Uint32Array.from(starts), groupBySegment }, closedOutward };
 }
 
+function signedVolume(positions: Float32Array, indices: EdgeRequest["indices"], count: number): number {
+  const ox = positions[0], oy = positions[1], oz = positions[2];
+  let volume = 0;
+  for (let i = 0; i < count; i += 3) {
+    const a = (indices?.[i] ?? i) * 3;
+    const b = (indices?.[i + 1] ?? i + 1) * 3;
+    const c = (indices?.[i + 2] ?? i + 2) * 3;
+    const bx = positions[b] - ox, by = positions[b + 1] - oy, bz = positions[b + 2] - oz;
+    const cx = positions[c] - ox, cy = positions[c + 1] - oy, cz = positions[c + 2] - oz;
+    volume += (positions[a] - ox) * (by * cz - bz * cy) +
+      (positions[a + 1] - oy) * (bz * cx - bx * cz) +
+      (positions[a + 2] - oz) * (bx * cy - by * cx);
+  }
+  return volume;
+}
 
 /** A sharp turn between segments on the same face boundary still marks a corner. */
 function makesCorner(positions: Float32Array, vertex: number, a: Boundary, b: Boundary): boolean {

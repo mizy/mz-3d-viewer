@@ -3,6 +3,7 @@ import { float, instanceIndex, positionView, reference, uint, vec4, vertexIndex 
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { createEdgeMaterial, edgeSourceMesh } from "./buildEdges";
 import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
+import { isVisible } from "./partQueries";
 import { cadFaceSpans } from "./cadFaces";
 
 type PickableModel = Readonly<{
@@ -305,11 +306,4 @@ export class PickScene {
       proxy.bindMatrixInverse.copy(mesh.bindMatrixInverse);
     }
   }
-}
-
-function isVisible(mesh: THREE.Object3D): boolean {
-  for (let node: THREE.Object3D | null = mesh; node !== null; node = node.parent) {
-    if (!node.visible) return false;
-  }
-  return true;
 }

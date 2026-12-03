@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { mrt, vec4 } from "three/tsl";
 import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
+import { isClosedCadSurface } from "./cadFaces";
 import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 
 export type DisplayStyle = "solid" | "edges" | "wireframe" | "xray";
@@ -18,8 +19,6 @@ type SurfaceEntry = { mesh: THREE.Mesh; material: THREE.Material | THREE.Materia
 type AppliedState = Readonly<{
   style: DisplayStyle;
   preset: MaterialPreset;
-  selected: SurfaceHighlight | null;
-  hovered: SurfaceHighlight | null;
 }>;
 
 type OutlineMark = { face: CadFaceSpan; selected: boolean };
@@ -37,6 +36,8 @@ export type ModelAppearance = {
   surfaces: SurfaceEntry[];
   byMesh: Map<THREE.Mesh, SurfaceEntry>;
   xray: Map<THREE.Material, THREE.Material>;
+  ghosted: Set<THREE.Mesh>;
+  ghostMaterials: Map<THREE.Material, { shell?: THREE.Material; solid?: THREE.Material }>;
   depthMaterials: CadDepthMaterials;
   maskMaterials: Record<keyof typeof masks, Map<THREE.Material, THREE.NodeMaterial>>;
   outlines: Map<THREE.Object3D, MeshOutline>;
@@ -58,6 +59,8 @@ export function createAppearance(root: THREE.Object3D, surfaceColor: SurfaceColo
     surfaces,
     byMesh: new Map(surfaces.map((surface) => [surface.mesh, surface])),
     xray: new Map(),
+    ghosted: new Set(),
+    ghostMaterials: new Map(),
     depthMaterials: new CadDepthMaterials(),
     preset: "original",
     override: null,
@@ -73,6 +76,7 @@ export function createAppearance(root: THREE.Object3D, surfaceColor: SurfaceColo
 export function setMaterialPreset(appearance: ModelAppearance, preset: MaterialPreset, surfaceColor: SurfaceColor): void {
   if (appearance.preset !== preset) {
     disposeMaskMaterials(appearance);
+    disposeGhostMaterials(appearance);
     appearance.depthMaterials.dispose();
   }
   appearance.preset = preset;
@@ -108,18 +112,23 @@ function disposeMaterialOverride(appearance: ModelAppearance): void {
 /** @entry Apply display materials and record the visible surface ranges to outline on the next frame. */
 export function applyAppearance(
   appearance: ModelAppearance, style: DisplayStyle,
-  selected: SurfaceHighlight | null, hovered: SurfaceHighlight | null
+  selected: readonly SurfaceHighlight[], hovered: SurfaceHighlight | null
 ): void {
   const previous = appearance.applied;
   const all = previous === null || previous.style !== style || previous.preset !== appearance.preset;
-  appearance.applied = { style, preset: appearance.preset, selected, hovered };
+  appearance.applied = { style, preset: appearance.preset };
   if (all) {
     if (previous !== null && previous.style !== style) disposeMaskMaterials(appearance);
     if (appearance.override !== null) appearance.override.solid.wireframe = style === "wireframe";
     for (const surface of appearance.surfaces) {
       const material = surfaceMaterial(appearance, surface.material, style);
       const depth = style === "edges" || style === "solid" ? cadLayerDepth(surface.mesh) : 0;
-      surface.mesh.material = Array.isArray(material) ? material : appearance.depthMaterials.get(material, depth);
+      const base = Array.isArray(material) ? material : appearance.depthMaterials.get(material, depth);
+      const ghosted = appearance.ghosted.has(surface.mesh) && style !== "xray";
+      const closed = ghosted && isClosedCadSurface(surface.mesh.geometry);
+      surface.mesh.material = !ghosted ? base : Array.isArray(base)
+        ? base.map(source => ghostMaterial(appearance, source, style, closed))
+        : ghostMaterial(appearance, base, style, closed);
     }
   }
   appearance.outlines.clear();
@@ -138,11 +147,37 @@ export function applyAppearance(
     outline.marks.push({ face, selected });
     outline.marks.sort((a, b) => a.face.start - b.face.start);
   }
-  for (const [target, persistent] of [[selected, true], [hovered, false]] as const) {
-    if (!target) continue;
+  function outline(target: SurfaceHighlight, persistent: boolean): void {
     if (target.face) mark(target.mesh, target.face, persistent);
     else target.mesh.traverse(mesh => mark(mesh, null, persistent));
   }
+  for (const target of selected) outline(target, true);
+  if (hovered) outline(hovered, false);
+}
+
+function ghostMaterial(appearance: ModelAppearance, source: THREE.Material, style: DisplayStyle, closed: boolean): THREE.Material {
+  let variants = appearance.ghostMaterials.get(source);
+  if (!variants) { variants = {}; appearance.ghostMaterials.set(source, variants); }
+  const side = closed ? "solid" : "shell";
+  let material = variants[side];
+  if (!material) {
+    material = source.clone();
+    material.transparent = true;
+    material.opacity *= 0.35;
+    material.depthWrite = false;
+    if (closed) material.side = THREE.FrontSide;
+    variants[side] = material;
+  }
+  if ("wireframe" in material) material.wireframe = style === "wireframe";
+  return material;
+}
+
+function disposeGhostMaterials(appearance: ModelAppearance): void {
+  for (const { shell, solid } of appearance.ghostMaterials.values()) {
+    shell?.dispose();
+    solid?.dispose();
+  }
+  appearance.ghostMaterials.clear();
 }
 
 /** Keep the source shader and alpha; only tag its visible fragments in the second attachment. */
@@ -195,6 +230,7 @@ function xrayMaterial(appearance: ModelAppearance, original: THREE.Material): TH
 export function disposeAppearance(appearance: ModelAppearance): void {
   appearance.outlines.clear();
   for (const surface of appearance.surfaces) surface.mesh.material = surface.material;
+  disposeGhostMaterials(appearance);
   disposeMaterialOverride(appearance);
   appearance.depthMaterials.dispose();
   for (const material of appearance.xray.values()) material.dispose();

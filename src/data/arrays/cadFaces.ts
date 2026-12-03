@@ -1,7 +1,9 @@
-import type { SurfacePart } from "./surface";
+import type { Point3, SurfacePart } from "./surface";
 
 /** Original CAD face span, expressed as offsets into the geometry's index buffer. */
 export type CadFaceSpan = Readonly<{ start: number; count: number }>;
+export type CadPlane = Readonly<{ point: Point3; normal: Point3 }>;
+export type CadEdgeSegment = readonly [Point3, Point3];
 const byPart = new WeakMap<SurfacePart, readonly CadFaceSpan[]>();
 
 /** @entry Decode compact CAD face metadata once per CPU part, shared by render and analysis consumers. */

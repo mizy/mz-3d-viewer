@@ -1,4 +1,5 @@
 import { cacheStep, cachedStep, type CadBuffers } from "../../data/lifecycle/cadCache";
+import { rememberFileFingerprint } from "../../data/lifecycle/fileFingerprint";
 import type { ModelFormat, SurfaceDataset } from "../../data/catalog/dataset";
 import type { ProgressReporter } from "../files/progress";
 import type { SurfacePart, CadBatchBuffers } from "../../data/arrays/surface";
@@ -107,6 +108,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
       } else if (data.type === "log") {
         logs.push(data.text);
       } else if (data.type === "fingerprint") {
+        rememberFileFingerprint(file, data.fingerprint);
         cacheKey = `${quality}:${data.fingerprint}`;
         const buffers = cachedStep(cacheKey);
         if (buffers) {

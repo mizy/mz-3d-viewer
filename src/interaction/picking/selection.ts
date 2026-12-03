@@ -3,10 +3,11 @@ import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 export type PickMode = "face" | "body";
 type PartTarget<Edge> = { partIndex: number; face: CadFaceSpan | null; edge: Edge | null };
 type Target<Edge> = PartTarget<Edge> & { modelId: string };
+type ModelSelection<Edge> = { current: PartTarget<Edge> | null; parts: ReadonlySet<number> };
 
 /** Interaction state uses model/part IDs. The renderer supplies edge equality and redraws affected models. */
 export class SceneSelection<Edge> {
-  private readonly models = new Map<string, { current: PartTarget<Edge> | null }>();
+  private readonly models = new Map<string, ModelSelection<Edge>>();
   mode: PickMode = "face";
   hovered: Target<Edge> | null = null;
 
@@ -14,7 +15,7 @@ export class SceneSelection<Edge> {
     private readonly changed: (id: string) => void) {}
 
   register(id: string) {
-    const state: { current: PartTarget<Edge> | null } = { current: null };
+    const state: ModelSelection<Edge> = { current: null, parts: new Set() };
     this.models.set(id, state);
     return state;
   }
@@ -37,8 +38,27 @@ export class SceneSelection<Edge> {
     const state = this.models.get(id);
     if (!state) return;
     const next = target ? this.normalize(target) : null;
-    if (this.equal(state.current, next)) return;
+    if (this.equal(state.current, next) && state.parts.size === (next ? 1 : 0)) return;
     state.current = next;
+    state.parts = new Set(next ? [next.partIndex] : []);
+    this.changed(id);
+  }
+
+  setParts(id: string, indices: readonly number[], mode: "replace" | "toggle" | "add" | "invert" = "replace"): void {
+    const state = this.models.get(id);
+    if (!state) return;
+    const next = new Set(mode !== "replace" ? state.parts : []);
+    const remove = mode === "toggle" && indices.every(index => next.has(index));
+    for (const index of indices) {
+      if (remove || (mode === "invert" && next.has(index))) next.delete(index);
+      else {
+        next.delete(index);
+        next.add(index);
+      }
+    }
+    const last = [...next].at(-1);
+    state.current = last === undefined ? null : { partIndex: last, face: null, edge: null };
+    state.parts = next;
     this.changed(id);
   }
 

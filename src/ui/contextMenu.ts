@@ -4,9 +4,14 @@ import type { Stage } from "../viewer/stage";
 export type ContextMenuActions = Readonly<{
   activateModel: (modelId: string) => void;
   fitAll: () => void;
+  selectPart: (index: number) => void;
+  startRegion: () => void;
   fitPart: (index: number) => void;
   hidePart: (index: number) => void;
   isolatePart: (index: number) => void;
+  hideSelection: () => void;
+  isolateSelection: () => void;
+  ghostSelection: () => void;
   hideModel: (modelId: string) => void;
   showAll: () => void;
   resetView: () => void;
@@ -16,7 +21,7 @@ export type ContextMenuActions = Readonly<{
 export type MenuItem = Readonly<{ label: string; run: () => void }> | "separator";
 
 type MenuRequest = {
-  x: number; y: number; title: string; items: readonly MenuItem[]; origin: HTMLElement; styles?: boolean;
+  x: number; y: number; title: string; items: readonly MenuItem[]; origin: HTMLElement; styles?: boolean; candidates?: boolean;
 };
 export type PresentMenu = (request: MenuRequest) => void;
 
@@ -76,14 +81,22 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
       items.push({ label: "适应此部件", run: partAction(actions.fitPart) });
     }
     items.push("separator");
-    if (partIndex !== null && model?.parts[partIndex]) {
-      items.push({ label: hit ? "隐藏此部件" : "隐藏选中", run: partAction(actions.hidePart) });
-      items.push({ label: hit ? "只显示此部件" : "只显示选中", run: partAction(actions.isolatePart) });
+    if (pointedPart) {
+      items.push({ label: "选择其他部件…", run: () => showCandidates(clientX, clientY) });
+      items.push({ label: "隐藏此部件", run: partAction(actions.hidePart) });
+      items.push({ label: "只显示此部件", run: partAction(actions.isolatePart) });
+    } else if (!hit && model?.selectedParts.size) {
+      const forSelection = (run: () => void) => () => { if (stage.active === model) run(); };
+      items.push({ label: "隐藏选中", run: forSelection(actions.hideSelection) });
+      items.push({ label: "只显示选中", run: forSelection(actions.isolateSelection) });
+      const ghosted = [...model.selectedParts].every(index => model.appearance.ghosted.has(model.parts[index].mesh));
+      items.push({ label: ghosted ? "恢复选中不透明" : "半透明选中", run: forSelection(actions.ghostSelection) });
     }
     if (hit !== null) {
       const modelId = hit.modelId;
       items.push({ label: "隐藏此模型", run: () => actions.hideModel(modelId) });
     }
+    if (stage.active?.root.visible) items.push({ label: "框选部件", run: actions.startRegion });
     items.push({ label: "显示全部", run: actions.showAll });
     items.push("separator");
     items.push({ label: "重置视图（等轴测）", run: actions.resetView });
@@ -91,9 +104,30 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     present({ x: clientX, y: clientY, title, items, origin: canvas, styles: true });
   }
 
-  function present({ x, y, title: name, items, origin, styles }: MenuRequest): void {
+  function showCandidates(x: number, y: number): void {
+    const parts = stage.partsAt(x, y);
+    const counts = new Map<string, number>();
+    for (const { mesh } of parts) counts.set(mesh.name, (counts.get(mesh.name) ?? 0) + 1);
+    const multiModel = new Set(parts.map(part => part.modelId)).size > 1;
+    const items: MenuItem[] = parts.map(({ modelId, mesh, index }) => {
+      const model = stage.modelList.find(item => item.id === modelId)!;
+      const name = mesh.name || `部件 ${index + 1}`;
+      const count = counts.get(mesh.name) ?? 0;
+      const label = `${multiModel ? model.name + " › " : ""}${name}${mesh.name && count > 1 ? " #" + (index + 1) : ""}`;
+      return { label, run: () => {
+        if (!stage.modelList.includes(model)) return;
+        if (stage.active !== model) actions.activateModel(model.id);
+        actions.selectPart(index);
+      } };
+    });
+    if (!items.length) items.push({ label: "关闭", run: close });
+    present({ x, y, title: parts.length ? "从前到后选择部件" : "此处无可选部件", items, origin: canvas, candidates: true });
+  }
+
+  function present({ x, y, title: name, items, origin, styles, candidates }: MenuRequest): void {
     close();
     returnFocus = origin;
+    menu.classList.toggle("selection-candidates", !!candidates);
     const title = document.createElement("div");
     title.className = "context-menu-title";
     title.textContent = name;
@@ -126,10 +160,11 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     button.className = "context-menu-item";
     button.setAttribute("role", "menuitem");
     button.textContent = label;
+    if (menu.classList.contains("selection-candidates")) button.title = label;
     button.addEventListener("click", () => {
       close();
       run();
-      if (returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+      if (menu.hidden && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
     });
     return button;
   }
@@ -189,7 +224,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
       : event.key === "End" ? buttons.length - 1
         : event.key === "ArrowDown" ? (current + 1) % buttons.length
           : (current - 1 + buttons.length) % buttons.length;
-    buttons[next]?.focus({ preventScroll: true });
+    buttons[next]?.focus({ preventScroll: !menu.classList.contains("selection-candidates") });
   }
 
   canvas.addEventListener("contextmenu", onContextMenu);

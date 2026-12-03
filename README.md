@@ -44,8 +44,12 @@ pnpm build:pkg        # library build: dist-lib/ (ESM + .d.ts + occt/ assets)
 pnpm verify:package   # drives dist-lib through STEP / 3MF / STL in real Chrome
 pnpm verify           # built-site acceptance run in real Chrome
 pnpm verify:depth     # occlusion and picking on faces 0.01 mm apart during zoom
+pnpm verify:section     # section contours, material caps, source picks and offline support
+pnpm verify:selection-tools # desktop-style rectangular and overlapping part selection
+pnpm verify:preprocessing # multi-select, oriented CAD sections and saved offline inspection views
 pnpm verify:entities  # assembly hierarchy and right-click visibility on STEP and STL
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
+pnpm verify:measure-features # CAD edges and planar measurements against analytic dimensions
 pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
 pnpm verify:performance # dynamic graphics profiles, named views and WebGPU draw comparison
@@ -138,7 +142,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Axis triad:** the cube carries the axes itself — the three edges of the corner nearest the eye turn into X/Y/Z (red/green/blue, letters at the tips) and swap corner as the camera turns. A face-on view collapses whichever axis points at you into a dot, and the cube's own white edges are what the coloured arms land on: the overlay is projected with the same CSS perspective the cube is drawn with, so they coincide exactly and no second GPU canvas is needed.
 - **Projection:** use 正交 (Orthographic) or 透视 (Perspective) under the NavCube. Orthographic keeps parallel geometry parallel. The switch preserves the camera pose and the scale at the focal point, and the choice is remembered across reloads.
 - **Camera model:** the sidebar picks between 轨道 Orbit (target-locked, poles clamped), 旋转球 Arcball (no polar clamp, unlimited flipping) and 轨迹球 Trackball (free rolling, closest to a traditional CAD feel). All three work in either projection and share framing, section, NavCube and screenshot behaviour; the choice is remembered too.
-- **Named views:** under 场景设置 → 视角操作, save and recall the camera orientation, pan, zoom, projection and controller while inspecting a scene. Saved views are available until the last model closes or the page reloads.
+- **Named views:** under 场景设置 → 视角操作, save an inspection view with its camera, part selection, visibility, transparency, exploded state and section planes. Reopen the same local file at the same CAD precision to recover its views. Use 仅恢复选集 to recall only the named selection.
 - **Wheel zoom:** point at a detail and scroll to enlarge or reduce it. The detail stays under the pointer in both projections, with Orbit, Arcball and Trackball.
 - **Cursor pivot:** pressing the left button on a part makes the point under the cursor the centre of the next rotation, so the part stays put while the rest swings — UVF's cursor point. Pressing empty space, the NavCube, or a framing action goes back to the framed centre. The camera is not moved when the pivot changes: the host re-expresses whatever the controller rotated as a rotation about that point, which is why a press never shifts the image. A crosshair marker (26 CSS px, DOM overlay so it stays crisp on retina) sits on the centre while you rotate and fades a moment after the last rotation.
 - **Right-click menu:** right-click a surface to fit, hide or isolate the part under the pointer or hide its model. With a part selected, right-click empty canvas to hide or isolate the selection within its model. Use Show All to restore visibility across the scene. The menu opens on right-button release so a right-drag still pans the camera.
@@ -160,10 +164,10 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
   the selection. Edge picking is available while the edge overlay is visible.
   CAD boundaries are grouped by their adjacent faces. GPU IDs and view depth drive selection, rotation and measurement.
   Double-click to frame the selected part, or press Shift+F to frame the visible scene.
-- **Measurement:** use Measure for two points (distance) or three points (angle at the middle point). Enable vertex snapping to pick nearby mesh vertices. Distances follow the display unit when the model's scale is known. Orthographic views then show a scale bar.
-- **Section:** enable one or more of X, Y and Z. Set each plane's position and reverse its kept side independently.
+- **Measurement:** use Measure for two points (distance with XYZ components) or three points (angle at the middle point). Choose 边长与圆弧 for a CAD edge or a circle with a validated mesh fit. Choose 两平面 for the normal distance or acute angle between supporting planes of planar CAD faces. Enable vertex snapping for point measurements. Distances follow the display unit when the model's scale is known. Orthographic views then show a scale bar.
+- **Section:** enable one or more of X, Y and Z. Set each plane's position and reverse its kept side independently. Choose 选面建立剖面 to cut parallel to the picked CAD triangle, then offset the plane or flip its kept side. Choose 轮廓 or 轮廓与填充 to show the cut on the viewer mesh. Solid caps retain through-holes. Open or semi-transparent surfaces show their contour. Click a filled section to pick its source part and location. The presentation is stored in an inspection view.
 - **Background:** toggle a light background in the workspace when inspecting dark models.
-- **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Files without an assembly open as a flat list. The panel overlays the canvas without resizing the view.
+- **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Shift-click in the viewport or the tree to toggle whole parts in a selection. The tree’s 多选 button also supports touch. Hide, isolate or make the selected parts semi-transparent as a group. Choose 框选 in the parts panel for a window selection. Drag left to right to contain whole parts, or right to left to select geometry that intersects the box. Hold Shift to add or Ctrl/Cmd to invert the hits. Right-click a surface and choose 选择其他部件 to list its front and occluded parts in depth order. Files without an assembly open as a flat list. Rectangle selection uses the active model and respects section planes and part visibility. The panel overlays the canvas without resizing the view.
 - **On-demand rendering:** input, scene changes and incoming geometry request a frame. Inertia and transitions request frames until they settle. While idle, the camera, outline pass and Three renderer clock sleep. A hidden tab or offscreen canvas defers ordinary changes until visible again. An explicit screenshot can wake the renderer for one full-resolution frame, and simultaneous screenshots share it.
 - **Graphics modes:** under 场景设置 → 图形性能, 自动 reduces viewport detail during navigation when the last full frame submits at least 250 draws or 750,000 triangles, or several moving frames run slowly. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, while keeping CAD edge overlays visible. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
 - **Cancellation:** cancelling a CAD import terminates its worker immediately. Edge calculations also run in a worker, share one pending task per model, and stop when the display mode changes.
@@ -307,16 +311,22 @@ readouts, constant and negative pressure, and invalid inputs after clearing the 
   name and color from the same label. Repeated occurrences retain their original lookup order.
 - The STEP scanner reads buffered blocks and uses full transition tables. Straight edges projected
   onto planar faces use the existing OCCT projectors directly when the result stays a line. Other
-  curves follow the general projection path.
+  curves follow the general projection path. Shape repair defers copying an edge's curves until
+  a vertex replacement requires rebuilding the edge.
 - The app batches compatible opaque CAD parts. Each batch tracks up to 32 members. Contiguous visible
   members share one draw range. When visibility has gaps, only that batch rewrites its display index.
   Highlighted members retain their original materials and face groups while their neighbors stay batched.
   Picking and measurements use the original part geometry.
+- Packed CAD boundaries also stay batched after hiding or isolating parts. The renderer uploads
+  the visible segments when visibility changes and keeps the original part lines for picking.
 - The app checks tab memory first for STEP files of at least 16 MiB. Where OPFS is writable, its
   Worker also keeps one completed mesh result per viewer scope on disk (96 MiB limit). The disk key
   includes file content, precision, engine and cache format. A fresh tab can reselect the original
   file offline. An aborted replacement retains the previous entry. Missing, corrupt, evicted or
-  over-quota entries fall back to local conversion. Clearing the site's storage removes this cache.
+  over-quota entries fall back to local conversion. Saved inspection views reuse the same file
+  fingerprint. Clearing the site's storage removes this cache.
+- The CAD Worker compiles the deferred WebAssembly engine as it receives the bytes on servers
+  serving `application/wasm`. It accepts a generic binary response through the buffered loader.
 
 Run `pnpm verify:large-step --model=/path/to/assembly.step` against a running app for time to first
 drawable frame, first complete frame, ready edges, reopen time and WebGPU draw counts. Add
@@ -332,6 +342,13 @@ For the 93 MiB regression, add `--member-states --save-states=/tmp/before.json` 
 then `--member-states --compare-states=/tmp/before.json` on the candidate. Keep the adjacent PNGs
 with the JSON. The comparison checks geometry bytes, exact picks, hidden members, highlight images
 and WebGPU draw calls in the same view.
+Use `--check-edge-visibility` with a real assembly to compare visible CAD segments, screenshots
+and draw calls after hiding and isolating parts. The same option on `verify:performance` compares
+rotation with a part hidden, using the same resolution and camera motion for both draw paths.
+Add `--profile` to report file reading, content hashing, engine startup, STEP parsing, CAD transfer,
+native meshing, typed buffer export, and cache work. Native times require an engine rebuilt from the
+current source. `node --expose-gc scripts/occt/verify.mjs --profile --optimized-only --engine=/path/to/rebuild /path/to/assembly.step`
+reports the same native phases without starting a browser.
 
 The OpenCascade and occt-import-js revisions are pinned in the rebuild recipe. With Emscripten 3.1.69
 active, run `bash scripts/occt/build.sh public/wasm/occt` to rebuild the shipped engine, then
@@ -370,7 +387,7 @@ pnpm verify:large-step --url=http://127.0.0.1:18965/ --model="$STEP_FILE" --mode
 - Units: STL, OBJ and BREP do not provide reliable source units. Their bounding boxes show file
   coordinates until the user sets a source unit for that model, which rescales its scene geometry
   and dimensions. The separate display-unit selector only changes the readout.
-- Section view clips without capping the cut, so a hollow part shows its interior.
+- Section fill uses closed contours from the source triangles. Open contours still display their intersections.
 - The graphics preset changes viewport detail. For an expensive STEP tessellation, select 快速 under
   CAD 精度 before importing. Large polygon meshes still submit their original surface triangles.
 - The OpenCascade engine is a one-time download per build and is then available offline.

@@ -4,7 +4,7 @@ import { PickPass } from "./pickPass";
 import { resolveSurfaceHit, type SurfaceHit } from "./surfaceHit";
 import { edgeAt } from "./buildEdges";
 export type PickOptions = Readonly<{
-  snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean;
+  snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean; includeEdges?: boolean;
   /** Keep the body hit at click time if navigation moves the camera during GPU readback. */
   partAtClick?: boolean;
 }>;
@@ -45,11 +45,12 @@ export class SurfacePicker {
     const camera = this.view.camera();
     const version = this.version;
     const faceMode = options.inspect === true && this.view.pickMode() === "face";
+    const edges = (faceMode || options.includeEdges === true) && this.view.showEdges();
     const sample = await this.pickPass.pick({
       camera, ndcX, ndcY, version, snap: options.snap, triangle: options.triangle === true || (faceMode && options.exact !== true),
       pixelRatio: this.view.pixelRatio(),
-      edges: faceMode && this.view.showEdges(),
-      partAtClick: options.partAtClick === true && !options.exact && !options.snap && !options.triangle && !faceMode,
+      edges,
+      partAtClick: options.partAtClick === true && !options.exact && !options.snap && !options.triangle && !faceMode && !edges,
       prepare: (edges, lineScale) => this.scene.sync(this.view.planes(), edges, lineScale)
     });
     if (sample === null || version !== this.version || camera !== this.view.camera()) return null;

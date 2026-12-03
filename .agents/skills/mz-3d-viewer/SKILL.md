@@ -33,6 +33,10 @@ Use Node 24 and pnpm 12.18.0, as in CI. Run `pnpm install --frozen-lockfile`. Fo
 | CPU reader, SDK entry or packaged assets | `pnpm build:pkg && pnpm verify:package` exercises the built package in Chrome, including CPU-only imports. |
 | Pressure colors, units or probes | `pnpm verify:pressure --url=http://localhost:8901/ --offline` checks colors and known point and cell readings. |
 | Picking, wheel zoom, or navigation quality | `pnpm verify:inspection --url=http://localhost:8901/` for geometry and cursor anchoring. Use `pnpm verify:performance --url=http://localhost:8901/` for moving resolution, draw calls and idle restoration. |
+| CAD circle, edge or planar measurements | `pnpm verify:measure-features --url=http://localhost:8901/ --offline` checks a 10 mm CAD cube, an inch circle, curved-face rejection and offline operation. For an original STEP, pass `--model=/path/to/file.step` and a matching analytic reference from `scripts/measure-desktop-step.py --mode circles`. |
+| Section contours, caps or generated-face picking | `pnpm verify:section --url=http://localhost:8901/ --offline` checks a known solid with a through-hole, an open shell, two planes, source picks and cached offline assets. Pass `--model=/path/to/file.step` for a real assembly. |
+| Window, crossing or overlapping CAD selection | `pnpm verify:selection-tools --url=http://localhost:8901/` checks both drag directions, clipping and choosing an occluded part. Add `--model=/path/to/large.step` for bulk highlighting and pointer-query timings. |
+| Inspection views or oriented CAD sections | `pnpm verify:preprocessing --url=http://localhost:8901/` checks multi-select, batch display, an oblique face section and offline restore. Pass `--model=/path/to/assembly.step` to check an original assembly. |
 | Assembly tree or visibility | `pnpm verify:entities --url=http://localhost:8901/` opens a nested STEP and a flat STL and exercises right-click hide/show in the tree and canvas. |
 | Streaming or CAD batches | `pnpm verify:large-step --url=http://localhost:8901/` uses the generated assembly. For a real-file offline run use the command below. |
 | Domain boundaries | `pnpm typecheck` checks TypeScript and the architecture import rules. |
@@ -42,5 +46,7 @@ For the 93 MiB regression, set `STEP_FILE` to the path of the user's original as
 ```sh
 pnpm verify:large-step --url=http://localhost:8901/ --model="$STEP_FILE" --model-only --offline --check-stream
 ```
+
+Add `--check-edge-visibility` to compare packed and individual segments after hiding and isolating parts. With `verify:performance --model="$STEP_FILE" --check-edge-visibility`, report draw calls, CPU submit time and frame intervals for the same rotation with one part hidden.
 
 For a batching comparison, append `--member-states --save-states=/tmp/mz-before.json` on the baseline. Use the same file, CAD precision and camera on the candidate with `--member-states --compare-states=/tmp/mz-before.json`. Keep the baseline JSON and its adjacent PNGs together. Report first drawable frame, complete scene, source part and triangle counts, draw calls and exact picks. A warm reopen in the same tab uses an in-memory cache. Add `--disk-reopen` to verify a fresh tab uses OPFS and skips conversion. Compare native and fallback picking using `--measure-picks` and `--legacy-picks`. The offline test clears the HTTP cache and reloads after the service worker has cached the app and CAD engine.

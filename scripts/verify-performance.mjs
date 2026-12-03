@@ -83,7 +83,8 @@ async function compareProfiles() {
   return page.evaluate(async () => {
     const { stage } = window.__mzViewer;
     const start = stage.captureCameraView();
-    const median = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    const percentile = (values, fraction) => values.sort((a, b) => a - b)[Math.ceil(fraction * values.length) - 1];
+    const median = (values) => percentile(values, 0.5);
     const nextFrame = () => new Promise(requestAnimationFrame);
     const results = {};
     const render = stage.renderer.render;
@@ -97,31 +98,37 @@ async function compareProfiles() {
       for (const mode of ["performance", "quality", "quality", "performance"]) {
         stage.setGraphicsMode(mode);
         stage.restoreCameraView(start);
-        await nextFrame();
+        let previousFrame = await nextFrame();
         const frames = [];
         const times = [];
+        const frameIntervals = [];
         for (let index = 0; index < 52; index++) {
           stage.rotateView(0.006, 0.002);
-          await nextFrame();
+          const frameTime = await nextFrame();
           if (index >= 12) {
             frames.push(stage.graphicsFrame);
             times.push(submitMs);
+            frameIntervals.push(frameTime - previousFrame);
           }
+          previousFrame = frameTime;
         }
-        const result = results[mode] ??= { frames: [], times: [] };
+        const result = results[mode] ??= { frames: [], times: [], frameIntervals: [] };
         result.frames.push(...frames);
         result.times.push(...times);
+        result.frameIntervals.push(...frameIntervals);
       }
     } finally {
       stage.renderer.render = render;
       stage.restoreCameraView(start);
       stage.setGraphicsMode("auto");
     }
-    return Object.fromEntries(Object.entries(results).map(([mode, { frames, times }]) => [mode, {
+    return Object.fromEntries(Object.entries(results).map(([mode, { frames, times, frameIntervals }]) => [mode, {
       drawCalls: median(frames.map((frame) => frame.drawCalls)),
       triangles: median(frames.map((frame) => frame.triangles)),
       pixels: frames[0].width * frames[0].height,
-      submitMs: Number(median(times).toFixed(2))
+      submitMs: Number(median(times).toFixed(2)),
+      frameIntervalMedianMs: Number(median(frameIntervals).toFixed(2)),
+      frameIntervalP95Ms: Number(percentile(frameIntervals, 0.95).toFixed(2))
     }]));
   });
 }
@@ -215,7 +222,7 @@ try {
   const saved = await cameraView();
   await openTool(page, "#sidebarToggle");
   await page.locator("#viewName").fill("装配检查");
-  await page.getByRole("button", { name: "保存视角" }).click();
+  await page.getByRole("button", { name: "保存检查视图" }).click();
   await page.locator("#controllerSelect").selectOption("trackball");
   await page.keyboard.press("Escape");
   await page.locator("label:has(#projectionPerspective)").click();
@@ -280,6 +287,39 @@ try {
     });
     console.log(`STEP benchmark (${stats.parts} parts, ${stats.modelTriangles} model triangles)`);
     console.table(await compareProfiles());
+    if (process.argv.includes("--check-edge-visibility")) {
+      await page.evaluate(() => {
+        const { stage } = window.__mzViewer;
+        const model = stage.active;
+        const batch = stage.viewport.edgeBatches.get(model);
+        if (!batch) throw Error("the benchmark needs a packed CAD edge assembly");
+        const index = model.parts.findIndex(({ mesh }) => mesh.matrixWorld === batch.members[0].matrixWorld);
+        if (index < 0) throw Error("missing source part for the packed edge");
+        stage.setPartVisible(index, false);
+        window.edgeComparisonBatch = batch;
+      });
+      try {
+        const packed = await compareProfiles();
+        await page.evaluate(() => {
+          const { stage } = window.__mzViewer;
+          stage.viewport.edgeBatches.delete(stage.active);
+        });
+        const individual = await compareProfiles();
+        console.log("STEP rotation after hiding a packed part");
+        for (const mode of ["performance", "quality"]) {
+          assert(packed[mode].drawCalls < individual[mode].drawCalls);
+          assert.equal(packed[mode].triangles, individual[mode].triangles);
+        }
+        console.table({ packed: packed.performance, individual: individual.performance });
+      } finally {
+        await page.evaluate(() => {
+          const { stage } = window.__mzViewer;
+          stage.viewport.edgeBatches.set(stage.active, window.edgeComparisonBatch);
+          stage.showAllParts();
+          delete window.edgeComparisonBatch;
+        });
+      }
+    }
   }
   await verifyTouchPerformance();
   assert.deepEqual(errors, [], "no browser or network errors");

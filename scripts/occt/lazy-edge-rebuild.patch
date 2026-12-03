@@ -1,0 +1,36 @@
+--- a/occt/src/ShapeBuild/ShapeBuild_ReShape.cxx
++++ b/occt/src/ShapeBuild/ShapeBuild_ReShape.cxx
+@@ -184,3 +184,11 @@
+-  TopoDS_Shape result = shape.EmptyCopied();
+-  TopAbs_Orientation orient = shape.Orientation(); //JR/Hp: or -> orient
+-  result.Orientation(TopAbs_FORWARD); // protect against INTERNAL or EXTERNAL shapes
++  // Edge copies duplicate the curve representations. Defer that work while
++  // traversing unchanged vertices, which the original edge already contains.
++  const bool deferEdgeCopy = st == TopAbs_EDGE;
++  TopoDS_Shape result;
++  if (!deferEdgeCopy)
++  {
++    result = shape.EmptyCopied();
++    result.Orientation(TopAbs_FORWARD);
++  }
++  Standard_Integer unchangedVertices = 0;
++  TopAbs_Orientation orient = shape.Orientation();
+@@ -193,0 +202,18 @@
++    if (result.IsNull())
++    {
++      if (newsh == sh && sh.ShapeType() == TopAbs_VERTEX)
++      {
++        // Preserve the freeze of the component normally performed by B.Add.
++        newsh.Free(Standard_False);
++        locStatus |= ShapeExtend::EncodeStatus ( ShapeExtend_DONE3 );
++        ++unchangedVertices;
++        continue;
++      }
++      result = shape.EmptyCopied();
++      result.Orientation(TopAbs_FORWARD);
++      TopoDS_Iterator previous(shape, Standard_False);
++      for (Standard_Integer i = 0; i < unchangedVertices; ++i, previous.Next())
++      {
++        B.Add(result, previous.Value());
++      }
++    }

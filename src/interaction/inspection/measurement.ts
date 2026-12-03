@@ -4,7 +4,7 @@ export type SurfaceAnchor = { modelId: string; partIndex: number; localPoint: Po
 
 type MeasurementMode = "distance" | "angle";
 type Measurement =
-  | { kind: "distance"; length: number }
+  | { kind: "distance"; length: number; delta: Point3 }
   | { kind: "angle"; degrees: number | null };
 
 /** @entry Calculate a measurement from world-space points without modifying them. */
@@ -13,7 +13,7 @@ export function measurePoints(mode: MeasurementMode, points: readonly Point3[]):
   if (!a || !b) return null;
   const ab: Point3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const length = Math.hypot(...ab);
-  if (mode === "distance") return { kind: "distance", length };
+  if (mode === "distance") return { kind: "distance", length, delta: [-ab[0], -ab[1], -ab[2]] };
   if (!c) return null;
   const cb: Point3 = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
   const denominator = length * Math.hypot(...cb);

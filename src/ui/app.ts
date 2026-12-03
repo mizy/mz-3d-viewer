@@ -1,7 +1,7 @@
 import { capturePressureFrame } from "./pressureCapture";
 import { registerModelTools } from "./modelTools";
 import { readPreference, storePreference } from "../pwa/preferences/viewPreferences";
-import type { Stage, DisplayStyle, MeasurementUnit, SectionAxis, ControllerKind, Projection } from "../viewer/stage";
+import type { Stage, DisplayStyle, MeasurementUnit, ControllerKind, Projection } from "../viewer/stage";
 import { CONTROLLER_LABEL, isControllerKind } from "../interaction/navigation/controller";
 import { createEntities } from "./entities";
 import { createPressureLegend } from "./pressureLegend";
@@ -9,6 +9,8 @@ import pressureDemo from "../../samples/pressure/plate.vtp?raw";
 import { createInspection } from "./inspection";
 import { createContextMenu } from "./contextMenu";
 import { createNavCube } from "./navCube";
+import { createRegionSelection } from "./regionSelection";
+import { createSections } from "./sections";
 import { createCameraBookmarks } from "./cameraBookmarks";
 import { createDemo } from "../viewer/demo";
 import { convertLength, DEFAULT_EDGE_WIDTH } from "../viewer/stage";
@@ -97,15 +99,6 @@ export function createApp(stage: Stage): AppHandle {
   const gridToggle = el<HTMLInputElement>("gridToggle");
   const environmentToggle = el<HTMLInputElement>("environmentToggle");
   const sectionToggle = el<HTMLInputElement>("sectionToggle");
-  const sectionControls = (["x", "y", "z"] satisfies SectionAxis[]).map((axis) => {
-    const suffix = axis.toUpperCase();
-    return {
-      axis,
-      enabled: el<HTMLInputElement>(`section${suffix}`),
-      offset: el<HTMLInputElement>(axis === "x" ? "sectionOffset" : `sectionOffset${suffix}`),
-      flip: el<HTMLButtonElement>(`sectionFlip${suffix}`)
-    };
-  });
   const fitAllBtn = el<HTMLButtonElement>("fitAllBtn");
   const unitSelect = el<HTMLSelectElement>("unitSelect");
   const sourceUnitSelect = el<HTMLSelectElement>("sourceUnitSelect");
@@ -123,7 +116,13 @@ export function createApp(stage: Stage): AppHandle {
     controllerSelect.value = stage.controllerKind;
     syncProjectionControls();
   }
-  const syncCameraBookmarks = createCameraBookmarks(stage, syncCameraControls);
+  const sections = createSections(stage, canvas, setSidebarOpen, () => region.cancel());
+  const bookmarks = createCameraBookmarks(stage, () => {
+    syncCameraControls();
+    sections.sync();
+    renderModelList();
+    renderStats();
+  });
   fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
 
   let unit: MeasurementUnit = "mm";
@@ -138,19 +137,23 @@ export function createApp(stage: Stage): AppHandle {
     return caption ? capturePressureFrame(frame, caption, canvas.clientWidth) : frame;
   }
   void registerModelTools(stage);
-  const inspection = createInspection({ stage, canvas, pressure, readUnit: () => unit, onSelect: () => {
+  const region = createRegionSelection(stage, canvas, renderModelList, sections.cancelPick);
+  const inspection = createInspection({ stage, canvas, pressure, section: sections, suppressHover: region.active, readUnit: () => unit, onSelect: () => {
     renderModelList();
     renderStats();
   } });
   const renderGraphicsStats = bindGraphicsSettings(stage, sidebar);
   stage.onRender = () => {
     inspection.render();
+    sections.updateStatus();
     renderGraphicsStats();
   };
 
   const contextMenu = createContextMenu(stage, canvas, {
     activateModel: id => { stage.setActive(id); renderModelList(); renderStats(); },
     fitAll: () => stage.fitToScene(),
+    selectPart: index => { stage.selectPart(index); renderModelList(); },
+    startRegion: region.start,
     fitPart: (index) => stage.fitToPart(index),
     hidePart: (index) => {
       stage.setPartVisible(index, false);
@@ -160,6 +163,9 @@ export function createApp(stage: Stage): AppHandle {
       stage.isolatePart(index);
       renderModelList();
     },
+    hideSelection: () => { stage.hideSelectedParts(); renderModelList(); },
+    isolateSelection: () => { stage.isolateSelectedParts(); renderModelList(); },
+    ghostSelection: () => { stage.toggleSelectedGhost(); renderModelList(); },
     hideModel: (modelId) => {
       stage.setVisible(modelId, false);
       renderModelList();
@@ -174,7 +180,7 @@ export function createApp(stage: Stage): AppHandle {
     },
     setStyle: (style) => { void applyStyle(style); }
   });
-  const renderEntities = createEntities(stage, contextMenu.present, renderModelList);
+  const renderEntities = createEntities(stage, contextMenu.present, renderModelList, region.start);
   let cadQuality: CadQuality = "standard";
   let busy = false;
   let styleRequest = 0;
@@ -232,7 +238,9 @@ export function createApp(stage: Stage): AppHandle {
   // ------------------------------------------------------------------ model list & stats
 
   function renderModelList(): void {
-    syncCameraBookmarks();
+    region.sync();
+    bookmarks.render();
+    sections.render();
     modelList.replaceChildren();
     renderEntities();
     dropHint.hidden = stage.modelList.length > 0;
@@ -405,13 +413,18 @@ export function createApp(stage: Stage): AppHandle {
           break;
         }
         showProgress(`读取 ${file.name}`, null);
-        const parsed = await importFile({
+        const { model: parsed, handle } = await importFile({
           file, files, signal, stage, quality: cadQuality,
           report: ({ label, ratio }) => showProgress(`${file.name} · ${label}`, ratio),
           refresh: () => { renderModelList(); renderStats(); },
           streaming: value => progressWrap.classList.toggle("streaming", value),
           syncCamera: syncCameraControls
         });
+        const companions = parsed.format === "obj" || parsed.format === "gltf"
+          ? files.filter(other => !primaries.includes(other)).sort((a, b) => a.name.localeCompare(b.name))
+          : [];
+        const cad = parsed.format === "step" || parsed.format === "iges" || parsed.format === "brep";
+        bookmarks.bindFile(handle, [file, ...companions], cad ? `${parsed.format}:${cadQuality}:${import.meta.env.MZ_CAD_REVISION}` : parsed.format);
         opened += 1;
         notes.push(...parsed.warnings);
       }
@@ -528,24 +541,6 @@ export function createApp(stage: Stage): AppHandle {
   stage.setEnvironment(environmentToggle.checked);
   const lightBackground = el<HTMLInputElement>("lightBackground");
   lightBackground.addEventListener("change", () => stage.setLightBackground(lightBackground.checked));
-
-  function applySection(): void {
-    const cuts = sectionControls.flatMap(({ axis, enabled, offset, flip }) => {
-      enabled.disabled = !sectionToggle.checked;
-      offset.disabled = flip.disabled = enabled.disabled || !enabled.checked;
-      return offset.disabled ? [] : [{ axis, ratio: offset.valueAsNumber / 100, reversed: flip.getAttribute("aria-pressed") === "true" }];
-    });
-    stage.setSections(cuts);
-  }
-  sectionToggle.addEventListener("change", applySection);
-  for (const { enabled, offset, flip } of sectionControls) {
-    enabled.addEventListener("change", applySection);
-    offset.addEventListener("input", applySection);
-    flip.addEventListener("click", () => {
-      flip.setAttribute("aria-pressed", String(flip.getAttribute("aria-pressed") !== "true"));
-      applySection();
-    });
-  }
 
   unitSelect.addEventListener("change", () => {
     unit = unitSelect.value as MeasurementUnit;

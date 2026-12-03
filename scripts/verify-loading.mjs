@@ -139,7 +139,14 @@ try {
     return stage.active.edges === null && stage.active.edgeBuild === null;
   }), "STL does not create a crease worker even if edges were requested");
   await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("solid"));
+  let binaryDownloads = 0;
+  await context.route("**/occt-import-js.wasm", async route => {
+    binaryDownloads++;
+    await route.fulfill({ response: await route.fetch(), contentType: "application/octet-stream" });
+  });
   await open(sample("step/conical-surface.step"));
+  assert.equal(binaryDownloads, 1, "a generic MIME type only downloads the Wasm once");
+  await context.unrouteAll({ behavior: "wait" });
   assert(await page.evaluate(async () => {
     const stage = window.__mzViewer.stage, cad = stage.active;
     const pending = stage.setDisplayStyle("edges");

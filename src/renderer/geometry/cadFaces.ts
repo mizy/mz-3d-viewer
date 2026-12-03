@@ -2,6 +2,10 @@ import type { BufferGeometry } from "three/webgpu";
 import type { SurfacePart } from "../../data/arrays/surface";
 import { faceSpans, findFace, type CadFaceSpan } from "../../data/arrays/cadFaces";
 const cpuPart = new WeakMap<BufferGeometry, SurfacePart>();
+const closedOutward = new WeakSet<BufferGeometry>();
+
+export function noteClosedCadSurface(geometry: BufferGeometry): void { closedOutward.add(geometry); }
+export function isClosedCadSurface(geometry: BufferGeometry): boolean { return closedOutward.has(geometry); }
 
 export function bindCadPart(geometry: BufferGeometry, part: SurfacePart): void {
   cpuPart.set(geometry, part);

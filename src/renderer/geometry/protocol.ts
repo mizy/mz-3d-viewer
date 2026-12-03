@@ -16,6 +16,7 @@ export type EdgeGroups = Readonly<{
 export type EdgeSegments = Readonly<{
   positions: Float32Array<ArrayBuffer>;
   groups: EdgeGroups | null;
+  closedOutward: boolean;
 }>;
 
 export type EdgeResponse =

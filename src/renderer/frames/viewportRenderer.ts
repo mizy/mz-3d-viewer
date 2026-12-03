@@ -1,11 +1,10 @@
-import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { createInspectionOutline } from "./inspectionOutline";
 import * as THREE from "three/webgpu";
 import type { CadBatchBuffers } from "../../data/arrays/surface";
 import type { DisplayStyle, MeshOutline, ModelAppearance } from "../geometry/appearance";
 import { CadSurfaceBatches } from "../geometry/cadSurfaceBatches";
 import type { PackedCadEdges } from "../geometry/buildEdges";
+import { CadEdgeBatch } from "../geometry/cadEdgeBatch";
 
 type RenderModel = { root: THREE.Object3D; explode: number; format: string; appearance: ModelAppearance };
 type FrameInput = { scene: THREE.Scene; camera: THREE.Camera; models: readonly RenderModel[];
@@ -15,7 +14,7 @@ type FrameInput = { scene: THREE.Scene; camera: THREE.Camera; models: readonly R
 export class ViewportRenderer {
   private readonly targets = new Map<THREE.Object3D, MeshOutline>();
   private outline?: ReturnType<typeof createInspectionOutline>;
-  private readonly edgeBatches = new Map<RenderModel, { parts: THREE.Group; members: LineSegments2[]; line: LineSegments2 }>();
+  private readonly edgeBatches = new Map<RenderModel, CadEdgeBatch>();
   readonly batches = new Map<RenderModel, CadSurfaceBatches>();
   constructor(private readonly gpu: THREE.WebGPURenderer, private readonly container: THREE.Object3D) {}
 
@@ -27,25 +26,16 @@ export class ViewportRenderer {
     this.container.add(batch.group);
   }
 
-  attachEdgeBatch(model: RenderModel, parts: THREE.Group, { positions, members }: PackedCadEdges): void {
-    const first = members[0];
-    if (!first) return;
-    const line = new LineSegments2(new LineSegmentsGeometry().setPositions(positions), first.material);
-    line.renderOrder = first.renderOrder;
-    line.matrixWorldAutoUpdate = line.matrixAutoUpdate = false;
-    line.matrixWorld = model.root.matrixWorld;
-    line.visible = false;
-    this.container.add(line);
-    this.edgeBatches.set(model, { parts, members, line });
+  attachEdgeBatch(model: RenderModel, parts: THREE.Group, packed: PackedCadEdges): void {
+    if (!packed.members.length) return;
+    const batch = new CadEdgeBatch(model.root, parts, packed);
+    this.container.add(batch.line);
+    this.edgeBatches.set(model, batch);
   }
 
   remove(model: RenderModel): void {
-    const edges = this.edgeBatches.get(model);
-    if (edges) {
-      edges.line.removeFromParent();
-      edges.line.geometry.dispose();
-      this.edgeBatches.delete(model);
-    }
+    this.edgeBatches.get(model)?.dispose();
+    this.edgeBatches.delete(model);
     this.batches.get(model)?.dispose();
     this.batches.delete(model);
   }
@@ -77,16 +67,12 @@ export class ViewportRenderer {
       if (style === "edges" || style === "solid") {
         for (const [model, batch] of this.batches) {
           const material = model.appearance.override?.solid;
-          if (model.explode === 0) batch.begin(material ?? null, this.targets);
+          if (model.explode === 0) batch.begin(material ?? null, this.targets,
+            model.appearance.outlines.size > 1 ? this.targets : undefined);
         }
       }
       if (style === "edges") {
-        for (const [model, { parts, members, line }] of this.edgeBatches) {
-          if (!parts.visible || !model.root.visible || model.explode !== 0) continue;
-          if (!members.every(part => part.visible && part.matrixWorld.equals(line.matrixWorld))) continue;
-          for (const part of members) part.visible = false;
-          line.visible = true;
-        }
+        for (const [model, batch] of this.edgeBatches) if (model.explode === 0) batch.begin();
       }
       if (this.targets.size) {
         this.outline ??= createInspectionOutline(this.gpu, scene, camera);
@@ -95,11 +81,7 @@ export class ViewportRenderer {
         this.gpu.render(scene, camera);
       }
     } finally {
-      for (const { members, line } of this.edgeBatches.values()) {
-        if (!line.visible) continue;
-        line.visible = false;
-        for (const part of members) part.visible = true;
-      }
+      for (const batch of this.edgeBatches.values()) batch.end();
       this.targets.clear();
       this.gpu.toneMapping = toneMapping;
       for (const batch of this.batches.values()) batch.end();

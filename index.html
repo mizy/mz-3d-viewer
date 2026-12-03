@@ -101,20 +101,43 @@
       <button type="button" class="btn" data-material="original">原始材质</button>
     </div>
   </div>
+  <div class="gesture-notice glass" id="sectionPickNotice" hidden>
+    <span id="sectionPickMessage" role="status"></span>
+    <button class="text-btn" id="sectionPickCancel" type="button">取消</button>
+  </div>
+  <div class="gesture-notice glass" id="regionNotice" hidden>
+    <span role="status">左→右全包围 · 右→左选相交</span>
+    <button class="text-btn" id="regionCancel" type="button">取消</button>
+  </div>
+  <div id="regionRectangle" class="region-rectangle" aria-hidden="true" hidden></div>
   <aside id="entitiesPanel" class="entities-panel glass" aria-labelledby="entitiesTitle" hidden>
-    <div class="entities-heading"><h2 id="entitiesTitle">部件 <small>ENTITIES · <span id="entityCount">0</span></small></h2><button id="entitiesClose" class="icon-btn" type="button" aria-label="关闭部件列表">×</button></div>
-    <input id="entitySearch" type="search" placeholder="搜索部件或装配名称" aria-label="搜索部件或装配" />
+    <div class="entities-heading"><h2 id="entitiesTitle">部件 <small>ENTITIES · <span id="entityCount">0</span></small><small id="entitySelectedCount" aria-live="polite" hidden></small></h2><button id="entitiesClose" class="icon-btn" type="button" aria-label="关闭部件列表">×</button></div>
+    <div class="entity-search-row">
+      <input id="entitySearch" type="search" placeholder="搜索部件或装配名称" aria-label="搜索部件或装配" />
+      <button id="entityMultiSelect" class="text-btn" type="button" aria-pressed="false">多选</button>
+      <button id="entityRegionSelect" class="text-btn" type="button">框选</button>
+    </div>
     <ul id="entityList" class="entity-list"></ul>
-    <div class="entities-actions"><button id="isolatePartBtn" class="text-btn" type="button" disabled>只看选中</button><button id="showPartsBtn" class="text-btn" type="button">全部显示</button><button id="clearPartBtn" class="text-btn" type="button" disabled>取消选择</button></div>
+    <div class="entities-actions">
+      <button id="isolatePartBtn" class="text-btn" type="button" disabled>只看选中</button>
+      <button id="hideSelectedPartsBtn" class="text-btn" type="button" aria-label="隐藏选中" hidden>隐藏</button>
+      <button id="ghostSelectedPartsBtn" class="text-btn" type="button" aria-label="切换选中部件半透明" aria-pressed="false" hidden>半透明</button>
+      <button id="showPartsBtn" class="text-btn" type="button">全部显示</button>
+      <button id="clearPartBtn" class="text-btn" type="button" disabled>取消选择</button>
+    </div>
   </aside>
   <section id="measurePanel" class="measure-panel glass" aria-label="测量" hidden>
     <div class="measure-options">
-      <label class="row">测量<select id="measureMode"><option value="distance">两点距离</option><option value="angle">三点角度</option></select></label>
+      <label class="row">测量<select id="measureMode">
+        <option value="distance">两点距离</option><option value="angle">三点角度</option>
+        <option value="edge">边长与圆弧</option><option value="planes">两平面</option>
+      </select></label>
       <button class="icon-btn" type="button" id="measureClose" aria-label="关闭测量">×</button>
     </div>
-    <label class="row switch-row">顶点吸附 <input type="checkbox" id="measureSnap" checked /></label>
+    <label class="row switch-row" id="measureSnapRow">顶点吸附 <input type="checkbox" id="measureSnap" checked /></label>
     <p id="measurePrompt"></p>
     <div class="measure-options"><output id="measureValue" aria-live="polite"></output><button id="measureReset" class="text-btn" type="button" disabled>清除</button></div>
+    <p id="measureDetails" hidden></p>
   </section>
   <aside id="pressureLegend" class="pressure-legend glass" aria-label="压力色标" hidden>
     <div><strong>压力</strong><span id="pressureUnit"></span></div>
@@ -177,20 +200,31 @@
       <p class="panel-note">轨道围绕目标点旋转、上下受限。旋转球可连续翻转，轨迹球可自由翻滚。控制器适用于两种投影。</p>
       <div class="view-bookmarks" id="viewBookmarks" hidden>
         <form class="row" id="saveViewForm">
-          <input id="viewName" type="text" placeholder="视角名称" aria-label="视角名称" maxlength="48" />
-          <button class="text-btn" type="submit">保存视角</button>
+          <input id="viewName" type="text" placeholder="检查视图名称" aria-label="视角名称" maxlength="48" />
+          <button class="text-btn" type="submit">保存检查视图</button>
         </form>
         <div class="row" id="savedViewActions" hidden>
           <select id="savedViews" aria-label="已保存视角"></select>
           <button class="text-btn" id="recallViewBtn" type="button">恢复</button>
           <button class="text-btn" id="deleteViewBtn" type="button" aria-label="删除所选视角">删除</button>
         </div>
-        <p class="panel-note">保存本次会话中的朝向、缩放与投影。</p>
+        <button class="text-btn" id="recallSelectionBtn" type="button" hidden>仅恢复选集</button>
+        <p class="panel-note" id="viewSaveStatus" aria-live="polite">保存当前视角、部件显示和剖切。</p>
       </div>
     </details>
     <details class="panel" id="sectionDetails"><summary>剖面分析</summary>
       <label class="row switch-row">启用剖面 <input type="checkbox" id="sectionToggle" /></label>
-      <div class="section-grid">
+      <label class="row">截面显示<select id="sectionMode" aria-label="截面显示">
+        <option value="clip">仅裁剪</option><option value="outline">轮廓</option><option value="fill">轮廓与填充</option>
+      </select></label>
+      <p class="panel-note" id="sectionBuildStatus" role="status" hidden></p>
+      <div class="row"><button id="sectionFromFaceBtn" class="text-btn" type="button" disabled>选面建立剖面</button></div>
+      <div class="section-grid" id="faceSectionControls" hidden>
+        <span>面法向</span><input id="faceSectionOffset" type="range" min="-100" max="100" step="0.1" value="0" aria-label="定向剖面偏移" />
+        <button id="faceSectionFlip" class="text-btn" type="button" aria-pressed="false">反转</button>
+        <button id="faceSectionClear" class="text-btn" type="button">移除定向剖面</button>
+      </div>
+      <div class="section-grid" id="axisSectionControls">
         <label class="section-axis"><input type="checkbox" id="sectionX" aria-label="X 剖面" checked disabled /> X</label>
         <input type="range" id="sectionOffset" aria-label="X 剖面位置" min="0" max="100" value="50" disabled />
         <button type="button" class="text-btn" id="sectionFlipX" aria-label="反转 X 剖面" aria-pressed="false" disabled>反转</button>
