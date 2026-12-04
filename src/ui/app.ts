@@ -8,6 +8,7 @@ import { createPressureLegend } from "./pressureLegend";
 import pressureDemo from "../../samples/pressure/plate.vtp?raw";
 import { createInspection } from "./inspection";
 import { createContextMenu } from "./contextMenu";
+import { bindDisplayMenu } from "./displayMenu";
 import { createNavCube } from "./navCube";
 import { createRegionSelection } from "./regionSelection";
 import { createSections } from "./sections";
@@ -72,15 +73,14 @@ export function createApp(stage: Stage): AppHandle {
   const explodePanel = el<HTMLElement>("explodePanel");
   const explodeBtn = el<HTMLButtonElement>("explodeBtn");
   const explodeStatus = el<HTMLElement>("explodeStatus");
-  const styleBtn = el<HTMLButtonElement>("styleBtn");
   const pickMode = el<HTMLSelectElement>("pickMode");
   pickMode.value = stage.pickMode;
   pickMode.addEventListener("change", () => {
     stage.setPickMode(pickMode.value === "body" ? "body" : "face");
     renderModelList();
   });
-  const displayBtn = el<HTMLButtonElement>("displayBtn");
-  const displayMenu = el<HTMLElement>("displayMenu");
+  const syncDisplayMenu = bindDisplayMenu(el<HTMLButtonElement>("displayBtn"), el<HTMLElement>("displayMenu"),
+    style => { if (style !== stage.style) void applyStyle(style); });
   const materialBtn = el<HTMLButtonElement>("materialBtn");
   const materialPanel = el<HTMLElement>("materialPanel");
   const materialTarget = el<HTMLParagraphElement>("materialTarget");
@@ -110,10 +110,6 @@ export function createApp(stage: Stage): AppHandle {
   const controllerSelect = el<HTMLSelectElement>("controllerSelect");
   const projectionPerspective = el<HTMLInputElement>("projectionPerspective");
   const projectionOrthographic = el<HTMLInputElement>("projectionOrthographic");
-  const styleSolid = el<HTMLInputElement>("styleSolid");
-  const styleEdges = el<HTMLInputElement>("styleEdges");
-  const styleWireframe = el<HTMLInputElement>("styleWireframe");
-  const styleXray = el<HTMLInputElement>("styleXray");
   function syncCameraControls(): void {
     controllerSelect.value = stage.controllerKind;
     syncProjectionControls();
@@ -268,7 +264,6 @@ export function createApp(stage: Stage): AppHandle {
     el<HTMLElement>("partCount").textContent = `${active?.parts.length ?? 0} 部件`;
     explodeBtn.classList.toggle("active", (active?.explodeTarget ?? 0) > 0);
     syncStyleControls(stage.style);
-    displayBtn.disabled = active === null;
     el<HTMLElement>("pickModeControl").hidden = active === null;
     renderMaterialControls();
     inspection.syncModel();
@@ -470,21 +465,9 @@ export function createApp(stage: Stage): AppHandle {
 
   // ------------------------------------------------------------------ display settings
 
-  const STYLE_LABEL: Record<DisplayStyle, string> = {
-    solid: "实体", edges: "边线", wireframe: "线框", xray: "透射"
-  };
-
   function syncStyleControls(style: DisplayStyle): void {
-    styleBtn.disabled = styleEdges.disabled = !stage.hasCadEdges;
     edgeWidthRange.disabled = !stage.hasCadEdges;
-    styleSolid.checked = style === "solid";
-    styleEdges.checked = style === "edges";
-    styleWireframe.checked = style === "wireframe";
-    styleXray.checked = style === "xray";
-    styleBtn.setAttribute("aria-pressed", String(style === "edges"));
-    styleBtn.title = style === "edges" ? "关闭边线" : "显示边线";
-    displayBtn.title = `显示模式：${STYLE_LABEL[style]}`;
-    displayBtn.setAttribute("aria-label", `显示模式：${STYLE_LABEL[style]}`);
+    syncDisplayMenu(style, stage.active !== null, stage.hasCadEdges);
   }
 
   async function applyStyle(style: DisplayStyle): Promise<void> {
@@ -504,18 +487,6 @@ export function createApp(stage: Stage): AppHandle {
       if (request === styleRequest) syncStyleControls(stage.style);
       if (canShowProgress()) hideProgress();
     }
-  }
-
-  styleBtn.addEventListener("click", () => {
-    void applyStyle(stage.style === "edges" ? "solid" : "edges");
-  });
-  for (const [input, style] of [
-    [styleSolid, "solid"], [styleEdges, "edges"], [styleWireframe, "wireframe"], [styleXray, "xray"]
-  ] as const) {
-    input.addEventListener("change", () => {
-      if (displayMenu.matches(":popover-open")) displayMenu.hidePopover();
-      void applyStyle(style);
-    });
   }
 
   function renderMaterialControls(): void {

@@ -1,5 +1,6 @@
 import type { DisplayStyle } from "../renderer/geometry/appearance";
 import type { Stage } from "../viewer/stage";
+import { DISPLAY_MODES } from "./displayMenu";
 
 export type ContextMenuActions = Readonly<{
   activateModel: (modelId: string) => void;
@@ -24,13 +25,6 @@ type MenuRequest = {
   x: number; y: number; title: string; items: readonly MenuItem[]; origin: HTMLElement; styles?: boolean; candidates?: boolean;
 };
 export type PresentMenu = (request: MenuRequest) => void;
-
-const STYLES: readonly { style: DisplayStyle; label: string }[] = [
-  { style: "edges", label: "边线" },
-  { style: "solid", label: "实体" },
-  { style: "wireframe", label: "线框" },
-  { style: "xray", label: "X 光" }
-];
 
 /** A right press that travels further than this was a pan gesture, not a menu request. */
 const PAN_TOLERANCE_PX = 4;
@@ -174,7 +168,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
     row.className = "context-menu-styles";
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "显示模式");
-    for (const entry of STYLES) {
+    for (const entry of DISPLAY_MODES) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = entry.label;

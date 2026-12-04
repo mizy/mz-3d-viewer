@@ -59,7 +59,13 @@ try {
     await page.waitForFunction(() => window.__mzViewer.stage.active.explode === 0);
     assert.deepEqual(await page.evaluate(() => window.__mzViewer.stage.active.parts.map((part) => part.mesh.matrix.toArray())), assembled, "exact assembly restoration");
     await page.keyboard.press("Escape");
-    assert(await page.locator("#styleBtn").isDisabled(), "procedural mesh demo has no CAD edges");
+    const display = page.locator("#displayBtn");
+    await display.tap();
+    assert(await page.getByRole("menuitemradio", { name: "带边线" }).isDisabled(), "procedural mesh demo has no CAD edges");
+    await page.getByRole("menuitemradio", { name: "线框" }).tap();
+    assert.equal(await display.textContent(), "线框", "the dock shows the mode chosen by touch");
+    await display.tap();
+    await page.getByRole("menuitemradio", { name: "实体" }).tap();
     await openTool(page, "#explodeBtn", "tap");
     assert.equal(await page.locator("#explodeRange").inputValue(), "0", "reopening preserves restored position");
     await page.locator("#separateBtn").tap();

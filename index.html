@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="./src/ui/styles.css" />
 </head>
 <body>
-<svg class="icon-defs" aria-hidden="true"><defs><symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 21 8v9l-9 5-9-5V8l9-5Z M3 8l9 5 9-5 M12 13v9"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16 M4 17h16 M8 4v6 M16 14v6"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5"/></symbol><symbol id="i-explode" viewBox="0 0 24 24"><path d="m12 8 5 4-5 4-5-4 5-4Z M12 2v3 M12 19v3 M2 7l3 2 M19 15l3 2 M2 17l3-2 M19 9l3-2"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M6 18 18 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14 m-6-6 6 6-6 6"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8 M5 10v11h5v-7h4v7h5V10"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5V10Z"/></symbol></defs></svg>
+<svg class="icon-defs" aria-hidden="true"><defs><symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 21 8v9l-9 5-9-5V8l9-5Z M3 8l9 5 9-5 M12 13v9"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16 M4 17h16 M8 4v6 M16 14v6"/></symbol><symbol id="i-explode" viewBox="0 0 24 24"><path d="m12 8 5 4-5 4-5-4 5-4Z M12 2v3 M12 19v3 M2 7l3 2 M19 15l3 2 M2 17l3-2 M19 9l3-2"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M6 18 18 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14 m-6-6 6 6-6 6"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8 M5 10v11h5v-7h4v7h5V10"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5V10Z"/></symbol></defs></svg>
 <main id="webgpuUnavailable" class="drop-hint" hidden>
   <div class="drop-hint-inner" role="alert">
     <h1>当前环境无法使用 WebGPU</h1>
@@ -138,20 +138,15 @@
     <output id="pressureValue" aria-live="polite"></output>
   </aside>
   <nav class="tool-dock glass" aria-label="模型工具">
-    <button id="styleBtn" class="dock-btn" type="button" aria-pressed="false" title="显示边线" disabled><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>边线</span></button>
-    <button id="displayBtn" class="dock-btn" type="button" popovertarget="displayMenu" disabled><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>显示</span></button>
-    <label id="pickModeControl" class="pick-mode" hidden><span class="sr-only">拾取模式</span>
-      <select id="pickMode"><option value="face">面 / 边</option><option value="body">体</option></select>
+    <button id="displayBtn" class="dock-btn display-mode-trigger" type="button" popovertarget="displayMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="displayMenu" title="切换显示模式（W 循环）" disabled><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span class="display-mode-label">实体</span><span class="dock-chevron" aria-hidden="true"></span></button>
+    <label id="pickModeControl" class="pick-mode" hidden><span aria-hidden="true">拾取</span>
+      <select id="pickMode" aria-label="拾取模式"><option value="face">面 / 边</option><option value="body">部件</option></select>
+      <span class="dock-chevron" aria-hidden="true"></span>
     </label>
     <button id="fitBtn" class="dock-btn" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg><span>适应</span></button>
     <button id="toolsToggle" class="dock-btn" type="button" popovertarget="toolsMenu"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>工具</span></button>
   </nav>
-  <div id="displayMenu" class="display-menu glass" popover="auto" role="radiogroup" aria-label="显示模式">
-    <label class="chip"><input type="radio" name="style" id="styleSolid" />实体</label>
-    <label class="chip"><input type="radio" name="style" id="styleEdges" />边线</label>
-    <label class="chip"><input type="radio" name="style" id="styleWireframe" />线框</label>
-    <label class="chip"><input type="radio" name="style" id="styleXray" />透射</label>
-  </div>
+  <div id="displayMenu" class="display-menu glass" popover="auto" role="menu" aria-label="显示模式"></div>
   <div id="toolsMenu" class="tool-menu glass" popover="auto" role="group" aria-label="查看工具">
     <button id="entitiesBtn" class="dock-btn" type="button" aria-controls="entitiesPanel" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span>部件</span></button>
     <button id="materialBtn" class="dock-btn" type="button" popovertarget="materialPanel" disabled><span class="material-icon" aria-hidden="true"></span><span>材质</span></button>

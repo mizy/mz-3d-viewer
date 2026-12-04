@@ -1,7 +1,7 @@
 /** Exercise picking, real measurements, scale and clipping against a running viewer. */
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { openTool, pivotPixels } from "./viewerUi.mjs";
+import { chooseDisplayMode, openTool, pivotPixels } from "./viewerUi.mjs";
 
 const url = process.argv.find((arg) => arg.startsWith("--url="))?.slice(6) ?? "http://127.0.0.1:8899/";
 const cube = new URL("../samples/step/cube-10x10.stp", import.meta.url).pathname;
@@ -127,11 +127,10 @@ try {
   await page.locator("#fileInput").setInputFiles(cube);
   await page.waitForFunction(() => window.__mzViewer.stage.active?.format === "step" && document.getElementById("progressWrap").hidden);
   await page.evaluate(() => window.__mzViewer.stage.setActiveMaterial("gray"));
-  const edge = page.getByRole("button", { name: "边线", exact: true });
-  assert.equal(await edge.getAttribute("aria-pressed"), "true", "edges start enabled");
+  assert(await page.getByRole("button", { name: "显示模式：带边线" }).isVisible(), "CAD starts with edges");
   await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible &&
     window.__mzViewer.stage.active.edges.children.length > 0);
-  await edge.click();
+  await chooseDisplayMode(page, "solid");
   const faceCenters = await page.evaluate(() => {
     const { stage } = window.__mzViewer;
     stage.setStandardView("iso", false);
@@ -185,7 +184,7 @@ try {
   });
   assert.deepEqual(await facePixels(page, faceCenters), originalPixels, "clearing restores the original shading");
   console.log("✓ visible CAD outlines preserve shading, X-ray and wireframe");
-  await edge.click();
+  await chooseDisplayMode(page, "edges");
   await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible &&
     window.__mzViewer.stage.active.edges.children.length > 0);
   await page.locator(".projection-switch label:has(#projectionOrthographic)").click();
@@ -348,7 +347,7 @@ try {
   await page.locator(".projection-switch label:has(#projectionPerspective)").click();
   assert(await page.evaluate(() => window.__mzViewer.stage.camera.isPerspectiveCamera &&
     window.__mzViewer.stage.modelList[0].edges.visible && window.__mzViewer.stage.active.edges === null));
-  await edge.click();
+  await chooseDisplayMode(page, "solid");
   assert(await page.evaluate(() => !window.__mzViewer.stage.modelList[0].edges.visible && window.__mzViewer.stage.active.edges === null));
   console.log("✓ fit all, light background and scale limited to known units");
 

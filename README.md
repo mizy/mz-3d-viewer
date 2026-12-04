@@ -140,8 +140,8 @@ as an opener. Safari web apps do not currently support this file-handling API.
 
 ## Viewer controls
 
-The canvas always fills the screen, including while a panel is open. The floating dock keeps
-Edges, Fit and Tools within reach. Tools opens Parts, Material, Explode, Measure or Scene Settings.
+The canvas always fills the screen, including while a panel is open. The floating dock keeps the
+current display mode, picking mode, Fit and Tools within reach. Tools opens Parts, Material, Explode, Measure or Scene Settings.
 On phones, Scene Settings opens as a bottom sheet (swipe the heading down to close).
 
 - **NavCube:** tap a face, beveled edge or corner for one of 26 view directions. Each bevel is a single target. Drag to rotate directly. Reduced-motion preferences skip the transition. Keyboard: arrows rotate, 1–6 select front/back/left/right/top/bottom, Home selects isometric.
@@ -157,7 +157,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Environment:** a studio environment map painted in code (no HDR to download, still offline) lights the scene and gives glass, paint and chrome something to reflect. Without it a window is effectively invisible: a dielectric reflects about 4%, so the glass only shows the cabin behind it. The sidebar switch turns it off for flat, light-only shading.
 - **Open files:** the picker, or a drop anywhere in the window — top bar, dock and nav cube included. A file drag is announced over the whole window, cancels the browser's own "open this file" default, and closes the workspace panel so the drop target stays visible.
 - **Explode:** first opening animates to 50%. CAD layouts hold a principal body in place, add spacing along thin axes, and try axis-aligned exits that preserve the separation of the other parts throughout travel. Regular arrays retain their rows and columns. Drag up to 200% or reassemble at 0%. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
-- **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. The dock's 边线 button toggles edges on and off; the 显示 button opens the four CAD modes (实体 / 边线 / 线框 / 透射), which are also in the right-click menu and cycle with `w`. Edges are
+- **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. Click the current mode in the dock to choose 实体, 带边线, 线框 or X 光. The same modes are available in the right-click menu and cycle with `w`. Use 拾取 to choose 面 / 边 or 部件. Edges are
   screen-space quads (`Line2NodeMaterial`), so the width slider under 边线粗细 is real CSS pixels
   (1 by default, retina-aware: the material divides by `viewport / pixelRatio` itself) rather than
   the one-pixel hairline the GPU gives `LineBasicMaterial`; a negative polygon offset puts them in

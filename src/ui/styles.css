@@ -80,18 +80,37 @@ h1 { margin: 0 0 10px; font-size: clamp(24px, 3.5vw, 38px); line-height: 1.2; fo
 .axis-label.axis-x { fill: #ff8080; }
 .axis-label.axis-y { fill: #8ee6a8; }
 .axis-label.axis-z { fill: #7fb0ff; }
-.tool-dock { position: absolute; z-index: 2; bottom: var(--dock-bottom); left: 50%; transform: translateX(-50%); display: flex; align-items: center; padding: 4px; gap: 2px; border-radius: 16px; }
+.tool-dock { position: absolute; z-index: 2; bottom: var(--dock-bottom); left: 50%; transform: translateX(-50%); display: flex; align-items: center; padding: 4px; gap: 2px; border-radius: 16px; background: #151e25; }
 .tool-dock > .dock-btn:disabled, .tool-menu > .dock-btn:disabled { display: none; }
 .dock-btn { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 7px 12px; background: transparent; border: 0; border-radius: 11px; color: #bac7cc; font-size: 12px; white-space: nowrap; transition: background .18s, color .18s; }
 .dock-btn .icon { width: 17px; height: 17px; }
-.pick-mode select { width: 66px; min-height: 44px; padding: 0 4px; background: transparent; border: 0; color: #bac7cc; font: inherit; font-size: 12px; }
+.display-mode-trigger { anchor-name: --display-mode; color: var(--text); }
+.display-mode-label { min-width: 3em; text-align: left; }
+.dock-chevron { flex: none; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; margin: -3px 2px 0; }
+.display-mode-trigger[aria-expanded="true"] .dock-chevron { rotate: 225deg; margin-top: 3px; }
+.pick-mode { display: flex; position: relative; align-items: center; gap: 4px; padding: 0 3px 0 8px; border-inline: 1px solid var(--line); white-space: nowrap; font-size: 12px; color: #bac7cc; }
+.pick-mode select { appearance: none; width: 61px; max-width: none; min-height: 44px; padding: 0 16px 0 4px; background: transparent; border: 0; border-radius: 9px; color: var(--text); font-size: inherit; cursor: pointer; }
+.pick-mode select:hover { background: #b7fbd812; }
+.pick-mode .dock-chevron { position: absolute; right: 10px; pointer-events: none; }
 @media (max-width: 380px) {
   .tool-dock > .dock-btn { padding-inline: 6px; gap: 4px; }
+  .pick-mode { padding-left: 5px; }
 }
-.display-menu { position: fixed; inset: auto auto var(--dock-clearance) 50%; transform: translateX(-50%); margin: 0; padding: 8px; border-radius: 16px; width: min(300px, calc(100% - 24px)); }
-.display-menu:popover-open { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.display-menu .chip { min-height: 44px; border: 1px solid #ffffff12; background: #0f161c; font-size: 12px; }
-.display-menu .chip:has(:checked) { border-color: #b7fbd855; background: #16241f; }
+@media (max-width: 340px) {
+  .display-mode-trigger > .icon { display: none; }
+}
+.display-menu { position: fixed; inset: auto auto var(--dock-clearance) 50%; transform: translateX(-50%); margin: 0; padding: 5px; border-radius: 14px; width: min(234px, calc(100% - 24px)); max-height: calc(100% - var(--dock-clearance) - 12px); overflow-y: auto; background: #151e25; }
+@supports (left: anchor(--display-mode left)) {
+  .display-menu { left: clamp(12px, anchor(--display-mode left), max(12px, calc(100% - 248px))); transform: none; }
+}
+.display-menu:popover-open { display: grid; gap: 3px; }
+.display-option { position: relative; display: grid; gap: 1px; padding: 6px 30px 6px 10px; min-height: 46px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text); font-size: 13px; text-align: left; }
+.display-option small { font-size: 11px; color: #a3b2b9; }
+.display-option:hover:not(:disabled), .display-option:focus-visible { background: #ffffff0a; }
+.display-option:focus-visible { outline-offset: -2px; }
+.display-option[aria-checked="true"] { background: #b7fbd81c; color: var(--accent); border-color: #b7fbd832; }
+.display-option[aria-checked="true"]::after { content: ""; position: absolute; top: 50%; right: 14px; width: 6px; height: 10px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-60%) rotate(45deg); }
+.display-option:disabled { opacity: .67; color: #a3b2b9; }
 .tool-menu { position: fixed; inset: auto auto var(--dock-clearance) 50%; transform: translateX(-50%); width: min(276px, calc(100% - 24px)); margin: 0; padding: 6px; border-radius: 16px; }
 .tool-menu:popover-open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .tool-menu .dock-btn { justify-content: flex-start; }

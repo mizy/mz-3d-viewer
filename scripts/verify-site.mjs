@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { openTool } from "./viewerUi.mjs";
+import { chooseDisplayMode, openTool } from "./viewerUi.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const samples = path.join(root, "samples");
@@ -335,33 +335,41 @@ check("不支持的格式给提示而不是静默失败", junkToast.includes("�
 await boot();
 await loadSample([sample.step]);
 const edgeFrame = await signature();
-const defaultEdges = await page.isChecked("#styleEdges") &&
-  await page.getAttribute("#styleBtn", "aria-pressed") === "true" &&
+const displayTrigger = page.locator("#displayBtn");
+const displayMenu = page.getByRole("menu", { name: "显示模式" });
+const defaultEdges = await displayTrigger.textContent() === "带边线" &&
   await page.evaluate(() => window.__mzViewer.stage.active.edges?.visible === true);
 const edgeFrameAgain = await signature();
-await page.click("#styleBtn");
+await chooseDisplayMode(page, "solid");
 const solidFrame = await signature();
 const edgeDiff = diffRatio(edgeFrame, solidFrame);
 check("打开 CAD 模型默认展示边线", edgeDiff > 0.002 && defaultEdges,
   `${(edgeDiff * 100).toFixed(2)}% 的画面采样格发生变化`);
 check("边线模式像素稳定", diffRatio(edgeFrame, edgeFrameAgain) < 0.01, `${(diffRatio(edgeFrame, edgeFrameAgain) * 100).toFixed(2)}% 抖动`);
 
-await page.click("#styleBtn");
+await chooseDisplayMode(page, "edges");
 await page.waitForFunction(() => window.__mzViewer.stage.active.edges?.visible === true);
-await page.click("#styleBtn");
-check("再次点击边线按钮恢复实体模式", await page.isChecked("#styleSolid") &&
-  await page.getAttribute("#styleBtn", "aria-pressed") === "false" && diffRatio(await signature(), solidFrame) < 0.01);
-await page.click("#displayBtn");
-await page.waitForFunction(() => document.getElementById("displayMenu").matches(":popover-open"));
-const displayChips = await page.$$eval("#displayMenu .chip", (chips) => chips.map((chip) => chip.textContent.trim()));
-await page.click("#displayMenu .chip:has(#styleWireframe)");
+await chooseDisplayMode(page, "solid");
+check("选择实体恢复实体模式", await displayTrigger.textContent() === "实体" && diffRatio(await signature(), solidFrame) < 0.01);
+await displayTrigger.focus();
+await page.keyboard.press("ArrowDown");
+await page.waitForFunction(() => document.activeElement?.matches('#displayMenu [data-style="solid"][aria-checked="true"]'));
+const displayOptions = await displayMenu.getByRole("menuitemradio").evaluateAll(items => items.map(item => item.getAttribute("aria-label")));
+await page.keyboard.press("ArrowDown");
+await page.keyboard.press("ArrowDown");
+const keepsStyle = await displayTrigger.textContent() === "实体";
+await page.keyboard.press("Enter");
 const displayMenuWired = await page.evaluate(() => window.__mzViewer.summary().style === "wireframe" &&
-  document.getElementById("displayMenu").matches(":popover-open") === false);
-await page.click("#displayBtn");
-await page.click("#displayMenu .chip:has(#styleSolid)");
+  document.getElementById("displayMenu").matches(":popover-open") === false &&
+  document.activeElement?.id === "displayBtn" && document.activeElement.textContent === "线框");
+await displayTrigger.click();
+await page.waitForFunction(() => document.activeElement?.matches('#displayMenu [data-style="wireframe"][aria-checked="true"]'));
+await page.keyboard.press("Escape");
+const escaped = await displayMenu.isHidden() && await displayTrigger.evaluate(element => element === document.activeElement);
+await chooseDisplayMode(page, "solid");
 await page.waitForFunction(() => window.__mzViewer.summary().style === "solid" && document.getElementById("progressWrap").hidden);
-check("显示菜单提供实体 / 边线 / 线框 / 透射并即时生效", displayMenuWired && displayChips.join("/") === "实体/边线/线框/透射",
-  `chips=${displayChips.join("/")} wired=${displayMenuWired}`);
+check("显示模式可用键盘切换，菜单勾选与工具栏同步", keepsStyle && displayMenuWired && escaped &&
+  displayOptions.join("/") === "实体/带边线/线框/X 光");
 
 await page.keyboard.press("w");
 await page.keyboard.press("w");
@@ -373,14 +381,19 @@ check("线框模式生效", meanLuminance(wireFrame) < meanLuminance(solidFrame)
 await page.keyboard.press("w");
 await page.waitForTimeout(300);
 const xrayFrame = await signature();
-check("X-ray 透射模式产生不同渲染", (await page.evaluate(() => window.__mzViewer.summary().style)) === "xray" && diffRatio(xrayFrame, solidFrame) > 0.01);
+check("X 光模式产生不同渲染，工具栏随快捷键更新", await displayTrigger.textContent() === "X 光" &&
+  (await page.evaluate(() => window.__mzViewer.summary().style)) === "xray" && diffRatio(xrayFrame, solidFrame) > 0.01);
 await page.keyboard.press("w");
 await page.waitForTimeout(300);
 
 await boot();
 await loadSample([sample.stl]);
-check("STL 以实体显示并禁用 CAD 边线", await page.isDisabled("#styleBtn") && await page.isDisabled("#styleEdges") &&
-  await page.isChecked("#styleSolid") && await page.evaluate(() => window.__mzViewer.stage.active.edges === null));
+await displayTrigger.click();
+check("STL 以实体显示并提示 CAD 边线不可用", await displayTrigger.textContent() === "实体" &&
+  await displayMenu.getByRole("menuitemradio", { name: "带边线" }).isDisabled() &&
+  (await displayMenu.getByRole("menuitemradio", { name: "实体" }).getAttribute("aria-checked")) === "true" &&
+  await page.evaluate(() => window.__mzViewer.stage.active.edges === null));
+await page.keyboard.press("Escape");
 
 await openTool(page, "#sidebarToggle");
 await page.locator(".model-item .icon-btn").first().click();

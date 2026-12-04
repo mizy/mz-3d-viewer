@@ -5,6 +5,13 @@ export async function openTool(page, selector, action = "click") {
   await menu.locator(selector)[action]();
 }
 
+/** Choose a viewport display mode through the dock. */
+export async function chooseDisplayMode(page, style) {
+  const menu = page.locator("#displayMenu");
+  if (!(await menu.isVisible())) await page.locator("#displayBtn").click();
+  await menu.locator(`[data-style="${style}"]`).click();
+}
+
 /** Measure the mint pivot glyph in a captured GPU frame, in CSS pixels. */
 export async function pivotPixels(page, { x, y }) {
   return page.evaluate(async ({ x, y }) => {
