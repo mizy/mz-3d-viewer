@@ -26,7 +26,8 @@
 ├── 数值数据  arrays/
 │   ├── surface.ts：坐标、法线、索引、压力值及关联位置
 │   ├── cadFaces.ts：原始 CAD 面区间解码与查找
-│   └── cadLayers.ts：从网格边界识别共面的 CAD 薄板饰件
+│   ├── cadLayers.ts：从网格边界识别共面的 CAD 薄板饰件
+│   └── explodeLayout.ts：基于装配包围盒规划轴向位移和移动路径
 └── 生命周期  lifecycle/
     ├── cadCache.ts：按内容和精度复用本标签页的网格缓冲
     └── inspectionViews.ts：按本地文件指纹匹配并读写检查视图
@@ -38,7 +39,8 @@
 │   ├── cadLayerDepth.ts：为共面饰件统一表面、边线和拾取的深度顺序
 │   ├── appearance.ts、materials.ts、environment.ts、inspectionLighting.ts：材质与光照
 │   ├── buildEdges.ts、cadEdges.ts、edges.worker.ts、protocol.ts：CAD 面边界提取与共享
-│   ├── explode.ts、edgeHighlight.ts：部件变换与边线高亮
+│   ├── explode.ts、explode.worker.ts、edgeHighlight.ts：部件变换、装配分离与边线高亮
+│   ├── geometryCheck.worker.ts、meshHealth.ts、partGap.ts：网格体检、同色连通面组和装配间隙
 │   ├── surfacePicker.ts、pickScene.ts、pickPass.ts、surfaceHit.ts、cadFaces.ts：GPU 命中与面解析
 │   ├── measurementSources.ts：从源边界和 CAD 面提取测量样点
 │   ├── sectionPlane.ts：将命中面转换为随部件变换的剖切平面

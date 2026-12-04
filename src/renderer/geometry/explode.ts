@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import type { Bounds, Point3 } from "../../data/arrays/surface";
 
 /** Original transforms belong to each imported model, never to the UI slider. */
 export type ExplodePart = {
@@ -6,7 +7,12 @@ export type ExplodePart = {
   matrix: THREE.Matrix4;
   autoUpdate: boolean;
   offset: THREE.Vector3;
+  bounds: Bounds;
 };
+
+export function boxBounds(box: THREE.Box3): Bounds {
+  return [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+}
 
 export function partMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
@@ -25,7 +31,8 @@ export function collectParts(root: THREE.Object3D, bounds: THREE.Box3): ExplodeP
   const center = bounds.getCenter(new THREE.Vector3());
   const distance = Math.max(bounds.getSize(new THREE.Vector3()).length() * 0.65, 0.001);
   return meshes.map((mesh, index) => {
-    const partCenter = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
+    const box = new THREE.Box3().setFromObject(mesh);
+    const partCenter = box.getCenter(new THREE.Vector3());
     const direction = partCenter.clone().sub(center);
     if (direction.lengthSq() < distance * distance * 1e-8) {
       // Concentric components still need distinct, deterministic separation directions.
@@ -36,8 +43,20 @@ export function collectParts(root: THREE.Object3D, bounds: THREE.Box3): ExplodeP
     const parentInverse = new THREE.Matrix4().copy(mesh.parent?.matrixWorld ?? new THREE.Matrix4()).invert();
     const offset = partCenter.clone().add(direction).applyMatrix4(parentInverse)
       .sub(partCenter.applyMatrix4(parentInverse));
-    return { mesh, matrix: mesh.matrix.clone(), autoUpdate: mesh.matrixAutoUpdate, offset };
+    return { mesh, matrix: mesh.matrix.clone(), autoUpdate: mesh.matrixAutoUpdate, offset, bounds: boxBounds(box) };
   });
+}
+
+/** Convert world translations using the parent linear transform, preserving source matrices. */
+export function setExplodeOffsets(parts: readonly ExplodePart[], offsets: readonly Point3[]): void {
+  const inverse = new THREE.Matrix4();
+  const linear = new THREE.Matrix3();
+  for (const [index, part] of parts.entries()) {
+    const parent = part.mesh.parent;
+    if (parent) inverse.copy(parent.matrixWorld).invert();
+    else inverse.identity();
+    part.offset.fromArray(offsets[index]).applyMatrix3(linear.setFromMatrix4(inverse));
+  }
 }
 
 /** Restore the exact local matrix at zero, including imported scale, rotation and shear. */

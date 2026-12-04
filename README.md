@@ -47,6 +47,8 @@ pnpm verify:depth     # occlusion and picking on faces 0.01 mm apart during zoom
 pnpm verify:section     # section contours, material caps, source picks and offline support
 pnpm verify:selection-tools # desktop-style rectangular and overlapping part selection
 pnpm verify:preprocessing # multi-select, oriented CAD sections and saved offline inspection views
+pnpm verify:explode        # fixed anchor, cover travel and array alignment
+pnpm verify:geometry-checks --url=http://localhost:8901/ # offline health, auto groups and part clearance
 pnpm verify:entities  # assembly hierarchy and right-click visibility on STEP and STL
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
 pnpm verify:measure-features # CAD edges and planar measurements against analytic dimensions
@@ -150,7 +152,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Grid:** off on first load. The sidebar switch or `g` turns the floor grid on.
 - **Environment:** a studio environment map painted in code (no HDR to download, still offline) lights the scene and gives glass, paint and chrome something to reflect. Without it a window is effectively invisible: a dielectric reflects about 4%, so the glass only shows the cabin behind it. The sidebar switch turns it off for flat, light-only shading.
 - **Open files:** the picker, or a drop anywhere in the window — top bar, dock and nav cube included. A file drag is announced over the whole window, cancels the browser's own "open this file" default, and closes the workspace panel so the drop target stays visible.
-- **Explode:** first opening animates to 50%. Slider changes and fully separated / reassemble use a 400ms transition with matching camera framing; reopening preserves the chosen value. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
+- **Explode:** first opening animates to 50%. CAD layouts hold a principal body in place, add spacing along thin axes, and try axis-aligned exits that preserve the separation of the other parts throughout travel. Regular arrays retain their rows and columns. Drag up to 200% or reassemble at 0%. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
 - **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. The dock's 边线 button toggles edges on and off; the 显示 button opens the four CAD modes (实体 / 边线 / 线框 / 透射), which are also in the right-click menu and cycle with `w`. Edges are
   screen-space quads (`Line2NodeMaterial`), so the width slider under 边线粗细 is real CSS pixels
   (1 by default, retina-aware: the material divides by `viewport / pixelRatio` itself) rather than
@@ -165,7 +167,8 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
   CAD boundaries are grouped by their adjacent faces. GPU IDs and view depth drive selection, rotation and measurement.
   Double-click to frame the selected part, or press Shift+F to frame the visible scene.
 - **Measurement:** use Measure for two points (distance with XYZ components) or three points (angle at the middle point). Choose 边长与圆弧 for a CAD edge or a circle with a validated mesh fit. Choose 两平面 for the normal distance or acute angle between supporting planes of planar CAD faces. Enable vertex snapping for point measurements. Distances follow the display unit when the model's scale is known. Orthographic views then show a scale bar.
-- **Section:** enable one or more of X, Y and Z. Set each plane's position and reverse its kept side independently. Choose 选面建立剖面 to cut parallel to the picked CAD triangle, then offset the plane or flip its kept side. Choose 轮廓 or 轮廓与填充 to show the cut on the viewer mesh. Solid caps retain through-holes. Open or semi-transparent surfaces show their contour. Click a filled section to pick its source part and location. The presentation is stored in an inspection view.
+- **Section:** enable one or more of X, Y and Z. Set the offset from the minimum end of the model along each axis using the slider or the displayed unit. Choose 选面建立剖面 to cut parallel to the picked CAD triangle, then enter a signed offset from the face or flip the kept side. Contour and fill modes report the active model's visible contour length and filled area. Solid caps retain through-holes. Click a cap to pick its source part and location. Inspection views retain the presentation.
+- **Geometry checks:** under 场景设置 → 几何检查, scan the current tessellation for open edges, non-manifold edges, inconsistent winding and degenerate triangles. Pick an affected part to locate it. For a selected CAD part, preview automatically generated groups of connected faces with the same source color. Select two parts for minimum distance, contact or mesh interference in the original assembled pose. An optional clearance limit flags small gaps. Open meshes with zero surface distance report surface contact or intersection. The results use the current tessellation.
 - **Background:** toggle a light background in the workspace when inspecting dark models.
 - **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Shift-click in the viewport or the tree to toggle whole parts in a selection. The tree’s 多选 button also supports touch. Hide, isolate or make the selected parts semi-transparent as a group. Choose 框选 in the parts panel for a window selection. Drag left to right to contain whole parts, or right to left to select geometry that intersects the box. Hold Shift to add or Ctrl/Cmd to invert the hits. Right-click a surface and choose 选择其他部件 to list its front and occluded parts in depth order. Files without an assembly open as a flat list. Rectangle selection uses the active model and respects section planes and part visibility. The panel overlays the canvas without resizing the view.
 - **On-demand rendering:** input, scene changes and incoming geometry request a frame. Inertia and transitions request frames until they settle. While idle, the camera, outline pass and Three renderer clock sleep. A hidden tab or offscreen canvas defers ordinary changes until visible again. An explicit screenshot can wake the renderer for one full-resolution frame, and simultaneous screenshots share it.
@@ -188,6 +191,11 @@ camera distance. It also pins the cube's axis edges per standard view
 (horizontal/vertical arms, and the axis facing the eye collapsing to a dot), checks the brand
 returns to the landing state, that the floor grid starts hidden, and drops a file on the top bar,
 the dock and the body to prove the browser default is cancelled everywhere.
+
+For the real-file explosion regression, pass `--model=/path/to/assembly.step` to `verify:explode`
+against the production preview. It compares assembly bounding boxes at 25%, 100% and 200%, source
+array identity and exact restoration at zero, after the app and engine have been cached offline.
+Pass the GT8 back assembly as `--model` to `verify:geometry-checks` to check its camera trim pair.
 
 ## Architecture
 

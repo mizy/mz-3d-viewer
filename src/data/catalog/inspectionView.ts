@@ -1,4 +1,5 @@
 import type { Point3 } from "../arrays/surface";
+import { MAX_EXPLODE } from "../arrays/explodeLayout";
 
 export type SectionMode = "clip" | "outline" | "fill";
 export type SectionAxis = "x" | "y" | "z";
@@ -54,7 +55,7 @@ function isFaceSection(value: unknown): boolean {
 export function isInspectionView(value: unknown): value is InspectionView {
   return object(value) && isCamera(value.camera) && typeof value.visible === "boolean" &&
     indices(value.hidden) && indices(value.ghosted) && indices(value.selected) &&
-    (value.explode === null || (number(value.explode) && value.explode >= 0 && value.explode <= 1)) &&
+    (value.explode === null || (number(value.explode) && value.explode >= 0 && value.explode <= MAX_EXPLODE)) &&
     (value.sectionMode === undefined || value.sectionMode === "clip" || value.sectionMode === "outline" || value.sectionMode === "fill") &&
     Array.isArray(value.cuts) && value.cuts.length <= 3 && value.cuts.every(isCut) &&
     (value.faceSection === null || isFaceSection(value.faceSection));

@@ -162,6 +162,17 @@ async function verifyStep(file, large) {
   const first = await inspectGeometry();
   assert(first.area > 0 && first.triangles > 0 && first.planesMatch);
   const end = await page.evaluate(start => performance.now() - start, start);
+  if (!large) {
+    await openSections();
+    assert.match(await page.locator("#sectionMeasurements").textContent(), /填充面积 100 mm² · 轮廓长度 40 mm/);
+    const distance = page.locator("#sectionDistanceY");
+    await distance.fill("1.2345");
+    await distance.press("Tab");
+    await ready();
+    const offset = await page.evaluate(() => window.__mzViewer.stage.sections[0].ratio * window.__mzViewer.stage.sectionTravel("y"));
+    assert(Math.abs(offset - 1.2345) < 1e-8, "numeric on-axis cut uses physical units at sub-slider precision");
+    await page.locator("#sidebarClose").click();
+  }
   await page.evaluate(async () => {
     const s = window.__mzViewer.stage;
     for (const ratio of [.38, .43, .58, .51]) {

@@ -25,6 +25,8 @@
     "verify:entities": "node scripts/verify-entities.mjs",
     "verify:selection-tools": "node scripts/verify-selection-tools.mjs",
     "verify:section": "node scripts/verify-section.mjs",
+    "verify:explode": "node scripts/verify-explode.mjs",
+    "verify:geometry-checks": "node scripts/verify-geometry-checks.mjs",
     "verify:preprocessing": "node scripts/verify-preprocessing.mjs",
     "verify:measure-features": "node scripts/verify-measure-features.mjs",
     "verify:inspection": "node scripts/verify-inspection.mjs",
@@ -50,6 +52,7 @@
     "saxes": "6.0.0",
     "storybook": "10.6.8",
     "three": "^0.187.0",
+    "three-mesh-bvh": "0.10.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.1"
   },

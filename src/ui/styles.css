@@ -128,12 +128,20 @@ input[type="range"] { accent-color: var(--accent); min-height: 44px; cursor: poi
 .measure-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: drop-shadow(0 1px 1px #000); }
 .measure-overlay polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
 .measure-overlay circle { fill: var(--accent); stroke: #090d12; stroke-width: 1.5; }
+.part-gap-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.part-gap-overlay line { stroke: #ffc986; stroke-width: 2; }
+.part-gap-overlay circle { fill: #ffc986; stroke: #090d12; stroke-width: 1.5; }
+#geometryCheckPanel select { max-width: 64%; }
+#partGapLimit { max-width: 5rem; margin-left: auto; }
 .stage:has(.measure-overlay:not([hidden])) canvas, .app:has(.measure-panel:not([hidden])) canvas { cursor: crosshair; }
 .scale-bar { position: absolute; left: 24px; bottom: var(--dock-clearance); width: max-content; min-width: 0; padding: 4px 8px 8px; border-radius: 8px; color: var(--text); background: #151e25dc; text-align: center; font: 10px/1.6 ui-monospace, monospace; pointer-events: none; }
 .scale-bar span { display: block; border: solid currentColor; border-width: 0 1px 1px; padding-bottom: 1px; }
 .models-heading h3 { margin: 0; }
-.section-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; }
+.section-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(60px, 5rem) auto; align-items: center; gap: 0 8px; }
 .section-grid input[type="range"] { min-width: 0; width: 100%; }
+.section-distance { width: 100%; min-width: 0; font: 11px ui-monospace, monospace; background: #ffffff08; color: inherit;
+  border: 1px solid var(--line); border-radius: 5px; padding: 5px 3px; }
+#faceSectionClear { grid-column: 2 / -1; justify-self: end; }
 .section-axis { display: flex; align-items: center; gap: 6px; min-height: 44px; }
 .section-grid button[aria-pressed="true"] { color: var(--accent); }
 .section-grid input:disabled { opacity: .45; }

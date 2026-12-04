@@ -23,8 +23,11 @@ export function orientedSectionPlane(section: FaceSection, mesh: THREE.Mesh, bou
   const point = new THREE.Vector3(...section.point);
   const normal = new THREE.Vector3(...section.normal).normalize().negate();
   const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point).applyMatrix4(mesh.matrixWorld);
-  const span = bounds.getSize(new THREE.Vector3());
-  const depth = Math.abs(plane.normal.x) * span.x + Math.abs(plane.normal.y) * span.y + Math.abs(plane.normal.z) * span.z;
-  plane.constant += depth * section.offset;
+  plane.constant += sectionDepth(plane, bounds) * section.offset;
   return section.reversed ? plane.negate() : plane;
+}
+
+export function sectionDepth(plane: THREE.Plane, bounds: THREE.Box3): number {
+  const span = bounds.getSize(new THREE.Vector3());
+  return Math.abs(plane.normal.x) * span.x + Math.abs(plane.normal.y) * span.y + Math.abs(plane.normal.z) * span.z;
 }

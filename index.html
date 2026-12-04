@@ -57,6 +57,7 @@
     </div>
     <div id="toast" class="toast glass" role="status" hidden></div>
     <div id="contextMenu" class="context-menu glass" role="menu" aria-label="模型操作" tabindex="-1" hidden></div>
+    <svg id="partGapOverlay" class="part-gap-overlay" aria-hidden="true" hidden><line></line><circle r="4"></circle><circle r="4"></circle></svg>
   </main>
 
   <header class="topbar">
@@ -88,7 +89,8 @@
   <div id="explodePanel" class="explode-panel glass" popover="auto">
     <div class="explode-heading"><span>爆炸视图 <small id="partCount"></small></span><output id="explodeValue" for="explodeRange">0%</output></div>
     <p id="explodeHint" class="explode-hint" hidden>这个模型只有一个网格，无法按部件拆分。可打开装配模型，或体验内置示例。</p>
-    <input id="explodeRange" type="range" min="0" max="100" value="0" aria-label="部件分离程度" />
+    <p id="explodeStatus" class="explode-hint" role="status" hidden>正在计算部件分离…</p>
+    <input id="explodeRange" type="range" min="0" max="200" value="0" aria-label="部件分离程度" />
     <div class="explode-actions"><button id="assembleBtn" class="text-btn" type="button">还原装配</button><button id="separateBtn" class="text-btn" type="button">完全展开 ↗</button></div>
   </div>
   <div id="materialPanel" class="material-panel glass" popover="auto" role="group" aria-labelledby="materialTitle">
@@ -218,23 +220,40 @@
         <option value="clip">仅裁剪</option><option value="outline">轮廓</option><option value="fill">轮廓与填充</option>
       </select></label>
       <p class="panel-note" id="sectionBuildStatus" role="status" hidden></p>
-      <div class="row"><button id="sectionFromFaceBtn" class="text-btn" type="button" disabled>选面建立剖面</button></div>
+      <p class="panel-note" id="sectionMeasurements" hidden></p>
+      <div class="row"><button id="sectionFromFaceBtn" class="text-btn" type="button" disabled>选面建立剖面</button><span id="sectionUnit" class="mono"></span></div>
       <div class="section-grid" id="faceSectionControls" hidden>
-        <span>面法向</span><input id="faceSectionOffset" type="range" min="-100" max="100" step="0.1" value="0" aria-label="定向剖面偏移" />
+        <span>面法向</span><input id="faceSectionOffset" type="range" min="-100" max="100" step="any" value="0" aria-label="定向剖面偏移" />
+        <input id="faceSectionDistance" class="section-distance" type="number" step="any" aria-label="定向剖面偏移量" />
         <button id="faceSectionFlip" class="text-btn" type="button" aria-pressed="false">反转</button>
         <button id="faceSectionClear" class="text-btn" type="button">移除定向剖面</button>
       </div>
       <div class="section-grid" id="axisSectionControls">
         <label class="section-axis"><input type="checkbox" id="sectionX" aria-label="X 剖面" checked disabled /> X</label>
-        <input type="range" id="sectionOffset" aria-label="X 剖面位置" min="0" max="100" value="50" disabled />
+        <input type="range" id="sectionOffset" aria-label="X 剖面位置" min="0" max="100" step="any" value="50" disabled />
+        <input type="number" id="sectionDistanceX" class="section-distance" step="any" aria-label="X 剖面距最小坐标端的距离" disabled />
         <button type="button" class="text-btn" id="sectionFlipX" aria-label="反转 X 剖面" aria-pressed="false" disabled>反转</button>
         <label class="section-axis"><input type="checkbox" id="sectionY" aria-label="Y 剖面" disabled /> Y</label>
-        <input type="range" id="sectionOffsetY" aria-label="Y 剖面位置" min="0" max="100" value="50" disabled />
+        <input type="range" id="sectionOffsetY" aria-label="Y 剖面位置" min="0" max="100" step="any" value="50" disabled />
+        <input type="number" id="sectionDistanceY" class="section-distance" step="any" aria-label="Y 剖面距最小坐标端的距离" disabled />
         <button type="button" class="text-btn" id="sectionFlipY" aria-label="反转 Y 剖面" aria-pressed="false" disabled>反转</button>
         <label class="section-axis"><input type="checkbox" id="sectionZ" aria-label="Z 剖面" disabled /> Z</label>
-        <input type="range" id="sectionOffsetZ" aria-label="Z 剖面位置" min="0" max="100" value="50" disabled />
+        <input type="range" id="sectionOffsetZ" aria-label="Z 剖面位置" min="0" max="100" step="any" value="50" disabled />
+        <input type="number" id="sectionDistanceZ" class="section-distance" step="any" aria-label="Z 剖面距最小坐标端的距离" disabled />
         <button type="button" class="text-btn" id="sectionFlipZ" aria-label="反转 Z 剖面" aria-pressed="false" disabled>反转</button>
       </div>
+    </details>
+    <details class="panel" id="geometryCheckPanel"><summary>几何检查</summary>
+      <div class="row">
+        <button id="scanGeometryBtn" class="text-btn" type="button" disabled>扫描模型</button>
+        <button id="checkGapBtn" class="text-btn" type="button" disabled>检查选中两件</button>
+        <button id="cancelGeometryCheck" class="text-btn" type="button" hidden>取消</button>
+      </div>
+      <p class="panel-note" id="geometryCheckStatus" role="status" hidden></p>
+      <label class="row" id="geometryIssueRow" hidden>定位问题部件<select id="geometryIssuePart"></select></label>
+      <label class="row" id="autoFaceGroupRow" hidden>同色连通面组<select id="autoFaceGroup"></select></label>
+      <label class="row" id="partGapLimitRow" hidden>最小允许间隙 <span id="partGapLimitUnit"></span><input id="partGapLimit" class="section-distance" type="number" min="0" step="any" /></label>
+      <p class="panel-note" id="partGapReading" role="status" hidden></p>
     </details>
     <details class="panel"><summary>模型信息与精度</summary>
       <dl id="statsBox" class="stats"></dl>

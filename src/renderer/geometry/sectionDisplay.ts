@@ -8,7 +8,8 @@ import { partsInRegion } from "./regionPick";
 import type { RegionSelection } from "../../data/arrays/screenRegion";
 import type { SurfaceHit } from "./surfaceHit";
 import type { SectionMode } from "../../data/catalog/inspectionView";
-import type { CutPlane, SectionMesh, SectionRequest, SectionResponse } from "./sectionProtocol";
+import type { CutPlane, SectionMeasurements, SectionMesh, SectionRequest, SectionResponse } from "./sectionProtocol";
+import { copyMeshArrays } from "./meshSnapshot";
 
 type SectionModel = Readonly<{
   id: string;
@@ -23,6 +24,7 @@ type Input = Readonly<{
   width: number;
   planes: readonly THREE.Plane[];
   models: readonly SectionModel[];
+  activeId: string | null;
 }>;
 
 type Owner = Pick<SurfaceHit, "modelId" | "partIndex" | "mesh">;
@@ -55,6 +57,7 @@ export class SectionDisplay {
   elapsedMs = 0;
   prepMs = 0;
   residentBytes = 0;
+  measurements: SectionMeasurements | null = null;
 
   constructor(private readonly invalidate: () => void) {
     this.root.name = "Section display";
@@ -69,6 +72,7 @@ export class SectionDisplay {
     const id = ++this.serial;
     this.input = input;
     this.root.visible = false;
+    this.measurements = null;
     this.cancelTimer();
     if (input.mode === "clip" || !input.planes.length || input.models.length === 0) {
       if (this.worker || this.status !== "idle") this.release();
@@ -159,6 +163,7 @@ export class SectionDisplay {
     this.elapsedMs = 0;
     this.prepMs = 0;
     this.residentBytes = 0;
+    this.measurements = null;
   }
 
   private fail(): void {
@@ -218,6 +223,7 @@ export class SectionDisplay {
     this.root.visible = this.cap.visible || this.curve.visible;
     this.shownRevision = this.input.revision;
     this.status = "ready";
+    this.measurements = result.measurements;
     this.elapsedMs = performance.now() - this.queriedAt;
     this.invalidate();
   }
@@ -269,6 +275,7 @@ function collectParts(id: number, input: Input, assetId: (mesh: THREE.Mesh) => n
         const tolerance = Math.max(1e-7, Math.abs(box.min.x), Math.abs(box.min.y), Math.abs(box.min.z),
           Math.abs(box.max.x), Math.abs(box.max.y), Math.abs(box.max.z)) * 2e-7;
         result.parts.push({ id: meshId, matrix: world.toArray(), planes, tolerance: Math.max(1e-7, tolerance),
+          measure: model.id === input.activeId,
           fill: input.mode === "fill" && !model.appearance.ghosted.has(mesh) });
       }
       if (!accepted) continue;
@@ -292,17 +299,5 @@ function straddles({ min, max }: THREE.Box3, plane: THREE.Plane): boolean {
 }
 
 function copyMesh(id: number, mesh: THREE.Mesh): SectionMesh {
-  const geometry = mesh.geometry, attribute = geometry.getAttribute("position");
-  let positions: Float32Array<ArrayBuffer>;
-  if (attribute instanceof THREE.BufferAttribute && attribute.array instanceof Float32Array && attribute.itemSize === 3) {
-    positions = attribute.array.slice();
-  } else {
-    positions = new Float32Array(attribute.count * 3);
-    const point = new THREE.Vector3();
-    for (let i = 0; i < attribute.count; i++) mesh.getVertexPosition(i, point).toArray(positions, i * 3);
-  }
-  const index = geometry.index?.array;
-  const indices = index instanceof Uint16Array || index instanceof Uint32Array
-    ? index.slice() : index ? Uint32Array.from(index) : null;
-  return { id, positions, indices, closed: isClosedCadSurface(geometry) ? true : undefined };
+  return { id, ...copyMeshArrays(mesh), closed: isClosedCadSurface(mesh.geometry) ? true : undefined };
 }

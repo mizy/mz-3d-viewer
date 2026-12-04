@@ -38,6 +38,7 @@ function checkModule(file, code) {
   function check(node, specifier, typeOnly = false) {
     if (!specifier.startsWith(".")) {
       const external = specifier === "saxes" && domain === "loaders" && group === "results" ||
+        specifier === "three-mesh-bvh" && domain === "renderer" && leaf === "partGap.ts" ||
         /^three(?:\/|$)/.test(specifier) && (domain === "renderer" ||
           domain === "interaction" && group === "navigation" || sceneCodec);
       if (external) return;

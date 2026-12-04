@@ -11,6 +11,7 @@ import { createContextMenu } from "./contextMenu";
 import { createNavCube } from "./navCube";
 import { createRegionSelection } from "./regionSelection";
 import { createSections } from "./sections";
+import { createGeometryChecks } from "./geometryChecks";
 import { createCameraBookmarks } from "./cameraBookmarks";
 import { createDemo } from "../viewer/demo";
 import { convertLength, DEFAULT_EDGE_WIDTH } from "../viewer/stage";
@@ -70,6 +71,7 @@ export function createApp(stage: Stage): AppHandle {
   const explodeRange = el<HTMLInputElement>("explodeRange");
   const explodePanel = el<HTMLElement>("explodePanel");
   const explodeBtn = el<HTMLButtonElement>("explodeBtn");
+  const explodeStatus = el<HTMLElement>("explodeStatus");
   const styleBtn = el<HTMLButtonElement>("styleBtn");
   const pickMode = el<HTMLSelectElement>("pickMode");
   pickMode.value = stage.pickMode;
@@ -116,7 +118,10 @@ export function createApp(stage: Stage): AppHandle {
     controllerSelect.value = stage.controllerKind;
     syncProjectionControls();
   }
-  const sections = createSections(stage, canvas, setSidebarOpen, () => region.cancel());
+  let unit: MeasurementUnit = "mm";
+  const sections = createSections({ stage, canvas, showSettings: setSidebarOpen,
+    beforePicking: () => region.cancel(), readUnit: () => unit });
+  const geometryChecks = createGeometryChecks(stage, () => unit, renderModelList);
   const bookmarks = createCameraBookmarks(stage, () => {
     syncCameraControls();
     sections.sync();
@@ -125,7 +130,6 @@ export function createApp(stage: Stage): AppHandle {
   });
   fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
 
-  let unit: MeasurementUnit = "mm";
   const pressure = createPressureLegend(() => {
     const model = stage.active;
     const data = stage.activeData;
@@ -144,8 +148,10 @@ export function createApp(stage: Stage): AppHandle {
   } });
   const renderGraphicsStats = bindGraphicsSettings(stage, sidebar);
   stage.onRender = () => {
+    explodeStatus.toggleAttribute("hidden", !stage.explodePlanning);
     inspection.render();
     sections.updateStatus();
+    geometryChecks.renderReading();
     renderGraphicsStats();
   };
 
@@ -241,6 +247,7 @@ export function createApp(stage: Stage): AppHandle {
     region.sync();
     bookmarks.render();
     sections.render();
+    geometryChecks.render();
     modelList.replaceChildren();
     renderEntities();
     dropHint.hidden = stage.modelList.length > 0;
@@ -545,6 +552,7 @@ export function createApp(stage: Stage): AppHandle {
   unitSelect.addEventListener("change", () => {
     unit = unitSelect.value as MeasurementUnit;
     renderStats();
+    sections.updateStatus();
   });
 
   sourceUnitSelect.addEventListener("change", () => {
@@ -553,6 +561,7 @@ export function createApp(stage: Stage): AppHandle {
     if (active === null || !(chosen in UNIT_LABEL)) return;
     stage.setSourceUnit(active.id, chosen);
     renderStats();
+    geometryChecks.render();
   });
 
   /** Edge width is a viewing preference like the controller, so it survives reloads. */

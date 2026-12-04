@@ -2,8 +2,8 @@ import type { RegionGesture } from "../interaction/picking/region";
 import { partsAlongRay } from "../renderer/geometry/partQueries";
 import { partsInRegion } from "../renderer/geometry/regionPick";
 import { SectionDisplay } from "../renderer/geometry/sectionDisplay";
-import type { FaceSection, InspectionDisplay, SectionCut, SectionMode } from "../data/catalog/inspectionView";
-import { faceSectionFromHit, orientedSectionPlane } from "../renderer/geometry/sectionPlane";
+import type { FaceSection, InspectionDisplay, SectionAxis, SectionCut, SectionMode } from "../data/catalog/inspectionView";
+import { faceSectionFromHit, orientedSectionPlane, sectionDepth } from "../renderer/geometry/sectionPlane";
 import { inAssembly } from "../data/catalog/assembly";
 import { cadFaceSpans } from "../renderer/geometry/cadFaces";
 import { millimetersPerUnit, type MeasurementUnit } from "../data/catalog/units";
@@ -18,7 +18,9 @@ import * as THREE from "three/webgpu";
 import { CameraNavigation, type StandardView, type ViewDirection, type Projection, type CameraView } from "../interaction/navigation/cameraNavigation";
 import type { ControllerKind } from "../interaction/navigation/controller";
 import { createStudioEnvironment } from "../renderer/geometry/environment";
-import { collectParts, explodeParts, type ExplodePart } from "../renderer/geometry/explode";
+import { boxBounds, collectParts, explodeParts, setExplodeOffsets, type ExplodePart } from "../renderer/geometry/explode";
+import type { ExplodeRequest, ExplodeResponse } from "../renderer/geometry/explode.worker";
+import { MAX_EXPLODE, planExplodeLayout } from "../data/arrays/explodeLayout";
 import { createEdges, sameEdge, type EdgeHit } from "../renderer/geometry/buildEdges";
 import { EdgeHighlight } from "../renderer/geometry/edgeHighlight";
 import type { CadFaceSpan } from "../data/arrays/cadFaces";
@@ -81,6 +83,8 @@ export type ModelHandle = {
 
 export type EdgeProgress = (done: number, total: number) => void;
 type HoverTarget = SurfaceHighlight & Readonly<{ modelId: string; edge: EdgeHit | null }>;
+type ExplodeOptions = { animate: boolean; fit: boolean };
+type ExplodeJob = { worker: Worker; options: ExplodeOptions };
 
 export const DEFAULT_EDGE_WIDTH = 1;
 
@@ -108,6 +112,9 @@ export class Stage {
   private sectionPresentation: SectionMode = "clip";
   private readonly viewport: ViewportRenderer;
   private readonly importVisibility = new WeakMap<ModelHandle, Map<string, boolean>>();
+  private readonly explodeLayouts = new WeakSet<ExplodePart[]>();
+  private readonly explodeJobs = new WeakMap<ModelHandle, ExplodeJob>();
+  private autoFaceGroup: { modelId: string; highlights: SurfaceHighlight[] } | null = null;
   private readonly models: ModelHandle[] = [];
   private readonly store = new ModelStore();
   private readonly selection = new SceneSelection<EdgeHit>(sameEdge, (id) => {
@@ -289,7 +296,8 @@ export class Stage {
     if (handle === null || (handle.sourceUnit.mmPerUnit !== null && !handle.sourceUnit.manualUnit)) return;
     const mmPerUnit = millimetersPerUnit(unit);
     const previous = handle.sourceUnit.mmPerUnit ?? 1;
-    const explode = handle.explodeTarget ?? 0;
+    const explode = handle.explodeTarget;
+    this.cancelExplodeLayout(handle);
     explodeParts(handle.parts, 0);
     handle.root.scale.multiplyScalar(mmPerUnit / previous);
     handle.root.updateMatrixWorld(true);
@@ -297,10 +305,10 @@ export class Stage {
     handle.data.sourceUnit = handle.sourceUnit;
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
+    handle.explode = 0;
     handle.explodeTransition = null;
-    this.applyExplode(handle, explode);
+    this.requestExplode(handle, explode, { animate: false, fit: true });
     this.updatePickModels();
-    this.fitToActive();
   }
 
   removeModel(handleId: string): void {
@@ -310,11 +318,13 @@ export class Stage {
       return;
     }
     const handle = this.models[index];
+    if (this.autoFaceGroup?.modelId === handleId) this.autoFaceGroup = null;
     if (this.sectionPresentation !== "clip") this.sectionDisplay.reset();
     if (this.hoveredSurface?.modelId === handleId) this.setHoveredSurface(null);
     this.selectedEdges.get(handleId)?.dispose();
     this.selectedEdges.delete(handleId);
     handle.edgeBuild?.abort.abort();
+    this.cancelExplodeLayout(handle);
     this.viewport.remove(handle);
     this.clippingGroup.remove(handle.root);
     disposeAppearance(handle.appearance);
@@ -510,7 +520,9 @@ export class Stage {
   private updateAppearance(handle: ModelHandle): void {
     this.invalidate();
     const selected: SurfaceHighlight[] = [];
-    if (handle.selectedEdge === null) {
+    if (this.autoFaceGroup?.modelId === handle.id) {
+      selected.push(...this.autoFaceGroup.highlights);
+    } else if (handle.selectedEdge === null) {
       for (const index of handle.selectedParts) {
         const mesh = handle.parts[index]?.mesh;
         if (mesh) selected.push({ mesh, face: index === handle.selectedPart ? handle.selectedFace : null });
@@ -521,6 +533,29 @@ export class Stage {
     applyAppearance(handle.appearance, this.displayStyle, selected, hovered);
     this.syncSelectedEdge(handle);
     this.syncHoveredEdge();
+  }
+
+  /** @entry Preview automatic source face groups without replacing the selection. */
+  showAutoFaceGroup(partIndex: number, indices: readonly number[]): void {
+    const previous = this.autoFaceGroup;
+    const handle = this.active;
+    const mesh = handle?.parts[partIndex]?.mesh;
+    this.autoFaceGroup = null;
+    const spans = mesh && cadFaceSpans(mesh.geometry);
+    if (handle && mesh && spans && indices.length) {
+      const merged: { start: number; count: number }[] = [];
+      for (const i of indices) {
+        const span = spans[i];
+        if (!span) continue;
+        const last = merged.at(-1);
+        if (last && last.start + last.count === span.start) last.count += span.count;
+        else merged.push({ ...span });
+      }
+      this.autoFaceGroup = { modelId: handle.id, highlights: merged.map(face => ({ mesh, face })) };
+    }
+    const oldModel = previous && this.find(previous.modelId);
+    if (oldModel && oldModel !== handle) this.updateAppearance(oldModel);
+    if (handle && (previous || this.autoFaceGroup)) this.updateAppearance(handle);
   }
 
   /** @entry Resolve part, CAD face and optional surface point from the WebGPU pick buffer. */
@@ -789,15 +824,76 @@ export class Stage {
   /** @entry Explode only the active model; physical dimensions remain assembled dimensions. */
   setExplode(ratio: number, animate = true): void {
     const handle = this.active;
-    if (handle === null || handle.loading || handle.parts.length < 2) return;
-    const from = handle.explode;
-    const target = THREE.MathUtils.clamp(ratio, 0, 1);
-    const animated = animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (handle === null || handle.loading || handle.parts.length < 2 || !Number.isFinite(ratio)) return;
+    this.requestExplode(handle, THREE.MathUtils.clamp(ratio, 0, MAX_EXPLODE), { animate, fit: true });
+  }
+
+  get explodePlanning(): boolean {
+    const handle = this.active;
+    return handle !== null && this.explodeJobs.has(handle);
+  }
+
+  private requestExplode(handle: ModelHandle, target: number | null, options: ExplodeOptions): void {
     handle.explodeTarget = target;
+    if (!target) {
+      this.cancelExplodeLayout(handle);
+      this.moveExplode(handle, 0, options);
+      return;
+    }
+    if (!["step", "iges", "brep"].includes(handle.format) || this.explodeLayouts.has(handle.parts)) {
+      this.moveExplode(handle, target, options);
+      return;
+    }
+    const pending = this.explodeJobs.get(handle);
+    if (pending) { pending.options = options; return; }
+    this.buildExplodeLayout(handle, options);
+  }
+
+  private buildExplodeLayout(handle: ModelHandle, options: ExplodeOptions): void {
+    const parts = handle.parts;
+    const input: ExplodeRequest = { parts: parts.map(part => part.bounds), assembly: boxBounds(handle.box) };
+    if (input.parts.some(bounds => !bounds.every(Number.isFinite))) {
+      this.explodeLayouts.add(parts);
+      this.moveExplode(handle, handle.explodeTarget ?? 0, options);
+      return;
+    }
+    if (parts.length < 64) {
+      setExplodeOffsets(parts, planExplodeLayout(input.parts, input.assembly).offsets);
+      this.explodeLayouts.add(parts);
+      this.moveExplode(handle, handle.explodeTarget ?? 0, options);
+      return;
+    }
+    let worker: Worker;
+    try { worker = new Worker(new URL("../renderer/geometry/explode.worker.ts", import.meta.url), { type: "module" }); }
+    catch { this.moveExplode(handle, handle.explodeTarget ?? 0, options); return; }
+    const job: ExplodeJob = { worker, options };
+    this.explodeJobs.set(handle, job);
+    this.invalidate();
+    const finish = (response?: ExplodeResponse) => {
+      if (this.explodeJobs.get(handle) !== job) return;
+      this.cancelExplodeLayout(handle);
+      if (response?.ok) setExplodeOffsets(parts, response.layout.offsets);
+      this.explodeLayouts.add(parts);
+      this.moveExplode(handle, handle.explodeTarget ?? 0, job.options);
+    };
+    worker.onmessage = ({ data }: MessageEvent<ExplodeResponse>) => finish(data);
+    worker.onerror = () => finish();
+    worker.onmessageerror = () => finish();
+    try { worker.postMessage(input); } catch { finish(); }
+  }
+
+  private cancelExplodeLayout(handle: ModelHandle): void {
+    this.explodeJobs.get(handle)?.worker.terminate();
+    this.explodeJobs.delete(handle);
+  }
+
+  private moveExplode(handle: ModelHandle, target: number, { animate, fit }: ExplodeOptions): void {
+    const from = handle.explode;
+    const animated = animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     handle.explodeTransition = animated ? { from, started: performance.now() } : null;
     // Frame the destination, then restore the current pose before the next rendered frame.
     this.applyExplode(handle, target);
-    this.fitToActive(animated);
+    if (fit && this.active === handle) this.fitToActive(animated);
     if (animated) this.applyExplode(handle, from);
   }
 
@@ -844,6 +940,15 @@ export class Stage {
 
   get sectionMode(): SectionMode { return this.sectionPresentation; }
   get sectionStatus() { return this.sectionDisplay.status; }
+  get sectionMeasurements() { return this.sectionDisplay.measurements; }
+
+  sectionTravel(axis: SectionAxis | "face"): number {
+    const box = this.active?.box;
+    if (!box || box.isEmpty()) return 0;
+    if (axis !== "face") return box.max[axis] - box.min[axis];
+    const plane = this.clippingGroup.clippingPlanes[0];
+    return this.faceSection?.enabled && plane ? sectionDepth(plane, box) : 0;
+  }
 
   /** @entry Change the presentation of the active clipping planes. */
   setSectionMode(mode: SectionMode): void {
@@ -923,9 +1028,7 @@ export class Stage {
     const handle = this.active;
     if (!handle || handle.loading) return;
     if (handle.explodeTarget !== display.explode || handle.explode !== (display.explode ?? 0) || handle.explodeTransition) {
-      handle.explodeTransition = null;
-      handle.explodeTarget = display.explode;
-      this.applyExplode(handle, display.explode ?? 0);
+      this.requestExplode(handle, display.explode, { animate: false, fit: false });
     }
     const hidden = new Set(display.hidden), ghosted = new Set(display.ghosted);
     handle.appearance.ghosted.clear();
@@ -1018,7 +1121,7 @@ export class Stage {
   private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
     this.syncDepthRange();
     this.sectionDisplay.sync({ revision: this.sectionRevision, mode: this.sectionPresentation,
-      width: this.edgeWidth, planes: this.clippingGroup.clippingPlanes, models: this.models });
+      width: this.edgeWidth, planes: this.clippingGroup.clippingPlanes, models: this.models, activeId: this.active?.id ?? null });
     this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());
     return this.viewport.draw({ scene: this.scene, camera: this.camera,
       models: this.models, style: this.displayStyle, pixelRatio: ratio, reduced });

@@ -1,21 +1,25 @@
 import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
 import type { SectionMode } from "../data/catalog/inspectionView";
 import type { SectionAxis, Stage } from "../viewer/stage";
+import { convertLength, type MeasurementUnit } from "../data/catalog/units";
 
 type SectionControls = { armed(): boolean; cancelPick(): void; place(hit: SurfaceHit | null): void; sync(): void; render(): void; updateStatus(): void };
+type Options = { stage: Stage; canvas: HTMLCanvasElement; showSettings(open: boolean): void; beforePicking(): void; readUnit(): MeasurementUnit };
 
 /** @entry Bind axis and face-oriented section controls to the stage's clipping state. */
-export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSettings: (open: boolean) => void,
-  beforePicking: () => void): SectionControls {
+export function createSections({ stage, canvas, showSettings, beforePicking, readUnit }: Options): SectionControls {
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id)! as T;
   const master = get<HTMLInputElement>("sectionToggle");
   const details = get<HTMLDetailsElement>("sectionDetails");
   const mode = get<HTMLSelectElement>("sectionMode");
   const status = get("sectionBuildStatus");
+  const measurements = get("sectionMeasurements");
+  const unitLabel = get("sectionUnit");
   const arm = get<HTMLButtonElement>("sectionFromFaceBtn");
   const axisRow = get("axisSectionControls");
   const faceRow = get("faceSectionControls");
   const offset = get<HTMLInputElement>("faceSectionOffset");
+  const distance = get<HTMLInputElement>("faceSectionDistance");
   const flip = get<HTMLButtonElement>("faceSectionFlip");
   const clear = get<HTMLButtonElement>("faceSectionClear");
   const notice = get("sectionPickNotice");
@@ -23,10 +27,12 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
   const axes = (["x", "y", "z"] satisfies SectionAxis[]).map(axis => {
     const suffix = axis.toUpperCase();
     return { axis, enabled: get<HTMLInputElement>(`section${suffix}`),
-      offset: get<HTMLInputElement>(`sectionOffset${axis === "x" ? "" : suffix}`), flip: get<HTMLButtonElement>(`sectionFlip${suffix}`) };
+      offset: get<HTMLInputElement>(`sectionOffset${axis === "x" ? "" : suffix}`),
+      distance: get<HTMLInputElement>(`sectionDistance${suffix}`), flip: get<HTMLButtonElement>(`sectionFlip${suffix}`) };
   });
   let picking = false;
   let model: string | undefined;
+  const number = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 6 });
 
   function setPicking(value: boolean): void {
     picking = value;
@@ -52,6 +58,35 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
     }
   }
 
+  function displayedScale(): number {
+    return stage.active?.sourceUnit.mmPerUnit == null ? 1 : convertLength(1, readUnit());
+  }
+
+  function syncDistances(): void {
+    const unit = stage.active?.sourceUnit.mmPerUnit == null ? "文件坐标" : readUnit();
+    if (unitLabel.textContent !== unit) unitLabel.textContent = unit;
+    function update(axis: SectionAxis | "face", slider: HTMLInputElement, input: HTMLInputElement): void {
+      const travel = displayedScale() * stage.sectionTravel(axis);
+      input.disabled = slider.disabled || travel <= 0;
+      if (document.activeElement === input) return;
+      const value = String(Number((slider.valueAsNumber * travel / 100).toPrecision(9)));
+      if (input.value !== value) input.value = value;
+    }
+    for (const axis of axes) update(axis.axis, axis.offset, axis.distance);
+    update("face", offset, distance);
+  }
+
+  function bindDistance(axis: SectionAxis | "face", slider: HTMLInputElement, input: HTMLInputElement): void {
+    input.onchange = () => {
+      const travel = displayedScale() * stage.sectionTravel(axis);
+      if (travel <= 0 || !Number.isFinite(input.valueAsNumber)) { input.blur(); syncDistances(); return; }
+      slider.value = String(100 * input.valueAsNumber / travel);
+      slider.dispatchEvent(new Event("input"));
+      input.blur();
+      syncDistances();
+    };
+  }
+
   function apply(): void {
     const face = stage.faceSection;
     if (face) stage.setFaceSection({ ...face, enabled: master.checked });
@@ -72,6 +107,7 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
       axis.flip.setAttribute("aria-pressed", String(cut?.reversed ?? false));
     }
     refreshControls();
+    syncDistances();
   }
 
   arm.onclick = () => { beforePicking(); setPicking(true); showSettings(false); canvas.focus({ preventScroll: true }); };
@@ -82,6 +118,7 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
   for (const axis of axes) {
     axis.enabled.addEventListener("change", apply);
     axis.offset.addEventListener("input", apply);
+    bindDistance(axis.axis, axis.offset, axis.distance);
     axis.flip.onclick = () => {
       axis.flip.setAttribute("aria-pressed", String(axis.flip.getAttribute("aria-pressed") !== "true"));
       apply();
@@ -91,6 +128,7 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
     const face = stage.faceSection;
     if (face) stage.setFaceSection({ ...face, offset: offset.valueAsNumber / 100 });
   });
+  bindDistance("face", offset, distance);
   flip.onclick = () => {
     const face = stage.faceSection;
     if (face) stage.setFaceSection({ ...face, reversed: !face.reversed });
@@ -116,6 +154,16 @@ export function createSections(stage: Stage, canvas: HTMLCanvasElement, showSett
       const text = state === "pending" ? "正在计算截面…" : state === "failed" ? "截面生成失败，可切换显示后重试。" : "";
       status.hidden = !text;
       if (status.textContent !== text) status.textContent = text;
+      if (details.open) syncDistances();
+      const result = stage.sectionMeasurements;
+      const unit = stage.active?.sourceUnit.mmPerUnit == null ? "坐标单位" : readUnit();
+      const scale = displayedScale();
+      const values = [];
+      if (result?.area) values.push(`填充面积 ${number.format(result.area * scale ** 2)} ${unit}²`);
+      if (result?.contourLength) values.push(`轮廓长度 ${number.format(result.contourLength * scale)} ${unit}`);
+      const reading = values.join(" · ");
+      measurements.hidden = !reading;
+      if (measurements.textContent !== reading) measurements.textContent = reading;
     },
     render() {
       if (model !== stage.active?.id) {

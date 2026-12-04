@@ -183,6 +183,7 @@ async function compareRayQueries(page) {
     assertEqual(query(true), clipped, "orthographic section");
     stage.setSections([]);
     stage.setExplode(.22, false);
+    while (stage.explodePlanning) await new Promise(requestAnimationFrame);
     await stage.captureNextFrame();
     const exploded = query();
     assertEqual(query(true), exploded, "exploded parts");
