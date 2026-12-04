@@ -28,7 +28,7 @@ import { disposeObject } from "../renderer/frames/dispose";
 import type { ParsedModel } from "../loaders/mesh/types";
 import { createAppearance, applyAppearance, disposeAppearance, setMaterialPreset, SELECTED_EDGE_COLOR, type MaterialPreset, type ModelAppearance, type DisplayStyle, type SurfaceHighlight } from "../renderer/geometry/appearance";
 import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
-import { PivotGizmo } from "../interaction/navigation/pivotGizmo";
+import { PivotGizmo } from "../renderer/frames/pivotGizmo";
 import { SurfacePicker, type PickOptions } from "../renderer/geometry/surfacePicker";
 import { FrameLoop, type GraphicsFrame } from "../renderer/frames/frameLoop";
 import { createInspectionLighting } from "../renderer/geometry/inspectionLighting";
@@ -132,7 +132,8 @@ export class Stage {
   private sectionCuts: readonly SectionCut[] = [];
   private readonly faceSections = new WeakMap<ModelHandle, FaceSection>();
   /** Crosshair on the point the next drag orbits around. */
-  private readonly pivotGizmo: PivotGizmo;
+  private readonly pivotGizmo = new PivotGizmo(this.scene, () => this.invalidate());
+  private pivotRequest = 0;
   private pendingPivot: AbortSignal | null = null;
   /** Proxy scene and cached id buffer behind every hover and click. */
   private readonly picker: SurfacePicker;
@@ -140,7 +141,7 @@ export class Stage {
   onRender: (() => void) | null = null;
   private readonly frameLoop: FrameLoop;
   private readonly gestures = new AbortController();
-  constructor(renderer: THREE.WebGPURenderer, canvas: HTMLCanvasElement, pivotMarker: HTMLElement | null) {
+  constructor(renderer: THREE.WebGPURenderer, canvas: HTMLCanvasElement) {
     this.renderer = renderer;
     this.canvas = canvas;
     this.viewport = new ViewportRenderer(renderer, this.clippingGroup);
@@ -149,15 +150,13 @@ export class Stage {
       hasVisibleGeometry: () => this.models.some(model => model.root.visible),
       update: now => this.updateAnimation(now),
       draw: (reduced, ratio) => this.drawFrame(reduced, ratio),
-      afterDraw: () => { this.pivotGizmo.sync(this.camera); this.onRender?.(); }
+      afterDraw: () => this.onRender?.()
     });
     this.picker = new SurfacePicker(renderer, canvas, {
       camera: () => this.camera, pixelRatio: () => this.frameLoop.fullPixelRatio,
       planes: () => this.clippingGroup.clippingPlanes, pickMode: () => this.pickMode,
       showEdges: () => this.displayStyle === "edges"
     });
-    this.pivotGizmo = new PivotGizmo(pivotMarker, canvas);
-
     this.scene.background = new THREE.Color(0x090d12);
     this.scene.environment = this.environment;
     this.scene.environmentIntensity = 0.5;
@@ -173,14 +172,18 @@ export class Stage {
       bounds: () => this.active?.box ?? null,
       invalidate: () => this.invalidate(),
       onFrameBounds: (x, y, z) => this.grid.position.set(x, y, z),
-      onPivotCleared: () => this.pivotGizmo.hide()
+      onPivotCleared: () => {
+        this.pivotRequest++;
+        this.pivotGizmo.hide();
+      }
     });
     this.controls.onPivotRotate = (point) => this.pivotGizmo.showAt(point);
     bindNavigationInput(canvas, {
       interrupt: () => { this.navigation.interrupt(); this.frameLoop.request(); },
       requestFrame: () => this.frameLoop.request(),
       pivot: (x, y, signal) => this.pivotFromPointer(x, y, signal),
-      wheelWhileDragging: event => this.controls.wheelWhileDragging(event)
+      wheelWhileDragging: event => this.controls.wheelWhileDragging(event),
+      releasePivot: () => this.pivotGizmo.endGesture()
     }, this.gestures.signal);
     this.invalidate();
   }
@@ -320,6 +323,7 @@ export class Stage {
       return;
     }
     const handle = this.models[index];
+    this.navigation.clearPivot();
     if (this.autoFaceGroup?.modelId === handleId) this.autoFaceGroup = null;
     if (this.sectionPresentation !== "clip") this.sectionDisplay.reset();
     if (this.hoveredSurface?.modelId === handleId) this.setHoveredSurface(null);
@@ -571,21 +575,26 @@ export class Stage {
     if (!section) return this.picker.pick(clientX, clientY, options);
     const pose = view.camera.matrixWorld.clone(), projection = view.camera.projectionMatrix.clone();
     const actual = await this.picker.pick(clientX, clientY, { ...options, exact: true });
-    if (revision !== this.sectionRevision || view.camera !== this.camera || !pose.equals(this.camera.matrixWorld) ||
-      !projection.equals(this.camera.projectionMatrix)) return null;
-    const depth = actual?.localPoint ? -actual.mesh.localToWorld(actual.localPoint.clone()).applyMatrix4(this.camera.matrixWorldInverse).z : Infinity;
+    if (revision !== this.sectionRevision || view.camera !== this.camera) return null;
+    if (!options.pointAtPress &&
+        (!pose.equals(this.camera.matrixWorld) || !projection.equals(this.camera.projectionMatrix))) return null;
+    const depth = actual?.localPoint ? -actual.mesh.localToWorld(actual.localPoint.clone()).applyMatrix4(pose.invert()).z : Infinity;
     const hit = section.depth < depth - 1e-6 ? section.hit : actual;
     return hit && (options.exact ? hit : { ...hit, localPoint: null });
   }
 
   /** @entry Make the surface point under a left press the point the next drag orbits around. */
   private async pivotFromPointer(clientX: number, clientY: number, signal: AbortSignal): Promise<void> {
-    this.navigation.setPivot(null);
+    this.navigation.clearPivot();
     if (!this.models.length) return;
+    const request = this.pivotRequest;
+    const rotation = this.camera.quaternion.clone();
+    this.pivotGizmo.beginGesture();
     this.pendingPivot = signal;
     try {
-      const hit = await this.pick(clientX, clientY, { exact: true });
-      if (!signal.aborted && hit?.localPoint) this.navigation.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()));
+      const hit = await this.pick(clientX, clientY, { exact: true, pointAtPress: true });
+      if (signal.aborted || request !== this.pivotRequest || !hit?.localPoint) return;
+      this.navigation.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()), rotation);
     } finally {
       if (this.pendingPivot === signal) this.pendingPivot = null;
     }
@@ -1124,6 +1133,7 @@ export class Stage {
 
   private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
     this.syncDepthRange();
+    this.pivotGizmo.sync(this.camera, this.renderer);
     this.sectionDisplay.sync({ revision: this.sectionRevision, mode: this.sectionPresentation,
       width: this.edgeWidth, planes: this.clippingGroup.clippingPlanes, models: this.models, activeId: this.active?.id ?? null });
     this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());

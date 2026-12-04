@@ -12,6 +12,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { pivotPixels } from "./viewerUi.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const port = 8897;
@@ -261,6 +262,40 @@ try {
     };
   });
   assert.deepEqual(pick, { face: true, edge: true }, "the built package picks both CAD faces and edges with WebGPU");
+
+  const pivotPoint = await page.evaluate(() => {
+    const { stage } = window.__pkg.viewer;
+    const { min, max } = stage.active.box;
+    const p = min.clone().lerp(max, 0.35);
+    p.z = max.z;
+    p.project(stage.camera);
+    const rect = stage.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + (p.x + 1) * rect.width / 2, y: rect.top + (1 - p.y) * rect.height / 2 };
+  });
+  await page.mouse.move(pivotPoint.x, pivotPoint.y);
+  // Keep the press readback in flight while the user starts dragging.
+  await page.evaluate(() => {
+    const { renderer } = window.__pkg.viewer.stage;
+    const read = renderer.readRenderTargetPixelsAsync;
+    const gate = new Promise(resolve => { window.releasePivotReadback = resolve; });
+    renderer.readRenderTargetPixelsAsync = async function (...args) {
+      renderer.readRenderTargetPixelsAsync = read;
+      const sample = await read.apply(this, args);
+      await gate;
+      return sample;
+    };
+  });
+  await page.mouse.down();
+  await page.mouse.move(pivotPoint.x + 65, pivotPoint.y + 20, { steps: 6 });
+  await page.evaluate(() => window.releasePivotReadback());
+  await page.waitForTimeout(500);
+  const marker = await pivotPixels(page, pivotPoint);
+  await page.mouse.up();
+  assert(marker && marker.width >= 21 && marker.width <= 26 && marker.height >= 21 && marker.offset < 2,
+    `the embedded perspective canvas draws a small, centred rotation marker (${JSON.stringify(marker)})`);
+  await page.waitForTimeout(650);
+  assert.equal(await pivotPixels(page, pivotPoint), null, "the embedded marker clears after rotation");
+  console.log("✓ createModelViewer renders the rotation pivot in an embedded canvas");
 
   const clock = await checkInPage("on-demand renderer clock", async () => {
     const { stage } = window.__pkg.viewer;

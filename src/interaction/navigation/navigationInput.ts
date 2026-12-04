@@ -3,6 +3,7 @@ type NavigationInput = {
   requestFrame: () => void;
   pivot: (x: number, y: number, signal: AbortSignal) => Promise<void>;
   wheelWhileDragging: (event: WheelEvent) => boolean;
+  releasePivot: () => void;
 };
 
 type PendingDrag = {
@@ -73,6 +74,7 @@ export function bindNavigationInput(canvas: HTMLCanvasElement, input: Navigation
     // A released drag can be dropped before its first frame. Its wheel input can still be applied.
     if (event.type === "pointerup") replay(drag, false);
     drag = null;
+    input.releasePivot();
     input.requestFrame();
   }
 

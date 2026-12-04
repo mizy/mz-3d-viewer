@@ -24,17 +24,6 @@
 <div class="app" id="app">
   <main class="stage" id="stage" aria-label="3D 模型工作台">
     <canvas id="view" aria-label="模型画布：单指旋转，双指缩放和平移"></canvas>
-    <div id="pivotGizmo" class="pivot-gizmo" aria-hidden="true" hidden>
-      <svg viewBox="0 0 26 26" aria-hidden="true">
-        <g fill="none" stroke="#05090c" stroke-opacity="0.5" stroke-width="3.6" stroke-linecap="round">
-          <circle cx="13" cy="13" r="7" /><path d="M13 0.8v3M13 22.2v3M0.8 13h3M22.2 13h3" />
-        </g>
-        <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-          <circle cx="13" cy="13" r="7" /><path d="M13 0.8v3M13 22.2v3M0.8 13h3M22.2 13h3" />
-        </g>
-        <circle cx="13" cy="13" r="1.4" fill="currentColor" />
-      </svg>
-    </div>
     <svg class="measure-overlay" id="measureOverlay" aria-hidden="true" hidden>
       <polyline id="measureLine" />
       <circle r="4" /><circle r="4" /><circle r="4" />

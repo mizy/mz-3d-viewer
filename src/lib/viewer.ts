@@ -33,12 +33,11 @@ export type ModelViewer = Readonly<{
  * @entry A canvas, a renderer and the viewer stage, with import and framing wired up.
  *
  * This is the smallest useful embedding of the project: parse STEP/3MF/STL/…, show it with the
- * CAD display modes, and keep the camera, section and picking behaviour of the app. The app's
- * own chrome — dock, panels, pivot marker — is deliberately not part of it.
+ * CAD display modes, section planes, picking and cursor-anchored rotation with a pivot marker.
  */
 export async function createModelViewer(canvas: HTMLCanvasElement, options: ViewerOptions = {}): Promise<ModelViewer> {
   const renderer = await createRenderer(canvas);
-  const stage = new Stage(renderer, canvas, null);
+  const stage = new Stage(renderer, canvas);
   if (options.graphicsMode !== undefined) stage.setGraphicsMode(options.graphicsMode);
   if (options.background !== undefined) {
     stage.scene.background = new THREE.Color(options.background);

@@ -10,7 +10,7 @@ type PickPassRequest = Readonly<{
   version: number;
   prepare: (edges: boolean, lineScale: number) => void;
   edges: boolean;
-  partAtClick: boolean;
+  keepPressPose: boolean;
   triangle?: boolean;
   snap?: boolean;
 }>;
@@ -103,7 +103,7 @@ export class PickPass {
     // WebGPU queues the pixel copy before awaiting readback. A later draw with different
     // edge settings can reuse the texture without invalidating the copy already in flight.
     if (this.target !== target || this.rendered?.version !== rendered.version) return false;
-    if (request.partAtClick) return true;
+    if (request.keepPressPose) return true;
     request.camera.updateWorldMatrix(true, false);
     return matchesCamera(rendered, request.camera);
   }

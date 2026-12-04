@@ -26,9 +26,6 @@ a { color: inherit; text-decoration: none; }
 .app { position: relative; height: 100%; height: 100dvh; isolation: isolate; }
 .stage { position: absolute; inset: 0; overflow: hidden; }
 #view { width: 100%; height: 100%; display: block; touch-action: none; }
-.pivot-gizmo { position: absolute; top: 0; left: 0; z-index: 4; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none; color: var(--accent); opacity: 0; transition: opacity .24s ease; will-change: transform; filter: drop-shadow(0 1px 3px #04080bcc); }
-.pivot-gizmo.is-visible { opacity: 1; }
-.pivot-gizmo svg { display: block; width: 100%; height: 100%; }
 .glass { background: #151e25eb; border: 1px solid #ffffff16; box-shadow: 0 12px 36px #0005, inset 0 1px #ffffff08; }
 .topbar { position: absolute; top: max(24px, env(safe-area-inset-top)); left: max(32px, env(safe-area-inset-left)); right: max(32px, env(safe-area-inset-right)); display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
 .topbar > * { pointer-events: auto; }

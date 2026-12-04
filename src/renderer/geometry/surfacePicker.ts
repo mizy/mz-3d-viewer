@@ -7,6 +7,8 @@ export type PickOptions = Readonly<{
   snap?: boolean; exact?: boolean; inspect?: boolean; triangle?: boolean; includeEdges?: boolean;
   /** Keep the body hit at click time if navigation moves the camera during GPU readback. */
   partAtClick?: boolean;
+  /** Recover an unsnapped surface point using the camera pose at press time. */
+  pointAtPress?: boolean;
 }>;
 type PickView = {
   camera(): THREE.Camera;
@@ -46,11 +48,16 @@ export class SurfacePicker {
     const version = this.version;
     const faceMode = options.inspect === true && this.view.pickMode() === "face";
     const edges = (faceMode || options.includeEdges === true) && this.view.showEdges();
+    const triangle = options.triangle === true || (faceMode && options.exact !== true);
+    const allowPressPose = !options.snap && !triangle && !faceMode && !edges;
+    const keepPoint = options.pointAtPress === true && options.exact === true && allowPressPose;
+    if (keepPoint) camera.updateWorldMatrix(true, false);
+    const hitCamera = keepPoint ? camera.clone() : camera;
     const sample = await this.pickPass.pick({
-      camera, ndcX, ndcY, version, snap: options.snap, triangle: options.triangle === true || (faceMode && options.exact !== true),
+      camera, ndcX, ndcY, version, snap: options.snap, triangle,
       pixelRatio: this.view.pixelRatio(),
       edges,
-      partAtClick: options.partAtClick === true && !options.exact && !options.snap && !options.triangle && !faceMode && !edges,
+      keepPressPose: keepPoint || (options.partAtClick === true && !options.exact && allowPressPose),
       prepare: (edges, lineScale) => this.scene.sync(this.view.planes(), edges, lineScale)
     });
     if (sample === null || version !== this.version || camera !== this.view.camera()) return null;
@@ -59,7 +66,7 @@ export class SurfacePicker {
     const line = sample.edgeIndex === null ? undefined : this.scene.edgeLine(sample.id);
     const edge = line === undefined || sample.edgeIndex === null ? null : edgeAt(line, sample.edgeIndex);
     return resolveSurfaceHit(entity, sample, {
-      camera, viewport, planes: this.view.planes(), faceMode, edge,
+      camera: hitCamera, viewport, planes: this.view.planes(), faceMode, edge,
       exact: options.exact === true, snap: options.snap === true
     });
   }

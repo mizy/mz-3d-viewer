@@ -54,11 +54,11 @@
 └── 帧与 GPU 资源  frames/
     ├── createRenderer.ts、dispose.ts：设备初始化与资源释放
     ├── frameLoop.ts、frameScheduler.ts：按需更新、合并帧请求和截图
-    └── viewportRenderer.ts、navigationQuality.ts：绘制提交与运动画质
+    └── viewportRenderer.ts、navigationQuality.ts、pivotGizmo.ts：绘制提交、运动画质与旋转中心标记
 
 交互  interaction/
 ├── 视图操作  navigation/
-│   ├── navigationInput.ts、pivotGizmo.ts：导航输入与旋转中心反馈
+│   ├── navigationInput.ts：导航输入
 │   ├── cameraNavigation.ts、controller.ts：取景、投影、相机过渡及控制器适配
 │   └── viewDepthBounds.ts：用视锥侧面裁剪模型包围盒，计算当前视口的近远深度
 ├── 拾取与选择  picking/

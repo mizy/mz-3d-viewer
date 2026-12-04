@@ -20,7 +20,7 @@ configureCadAssets({ baseUrl: `${assetBase}wasm/occt/` });
 
 try {
   const renderer = await createRenderer(canvas);
-  const stage = new Stage(renderer, canvas, must("pivotGizmo"));
+  const stage = new Stage(renderer, canvas);
   stage.resize();
 
   const app = createApp(stage);

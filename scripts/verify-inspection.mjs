@@ -1,7 +1,7 @@
 /** Exercise picking, real measurements, scale and clipping against a running viewer. */
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { openTool } from "./viewerUi.mjs";
+import { openTool, pivotPixels } from "./viewerUi.mjs";
 
 const url = process.argv.find((arg) => arg.startsWith("--url="))?.slice(6) ?? "http://127.0.0.1:8899/";
 const cube = new URL("../samples/step/cube-10x10.stp", import.meta.url).pathname;
@@ -373,22 +373,13 @@ try {
   await page.mouse.move(pivotPoint.x, pivotPoint.y);
   await page.mouse.down();
   await page.mouse.move(pivotPoint.x + 70, pivotPoint.y + 24, { steps: 6 });
-  await page.waitForTimeout(120);
-  const marker = await page.evaluate(({ x, y }) => {
-    const element = document.getElementById("pivotGizmo");
-    const rect = element.getBoundingClientRect();
-    return {
-      visible: element.hidden === false && element.classList.contains("is-visible"),
-      sizePx: Math.round(rect.width),
-      offsetPx: Number(Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y).toFixed(1))
-    };
-  }, pivotPoint);
+  const marker = await pivotPixels(page, pivotPoint);
   await page.mouse.up();
-  assert(marker.visible, "a left press shows the rotation-centre marker");
-  assert.equal(marker.sizePx, 26, "the marker is a constant 26 CSS pixels");
-  assert(marker.offsetPx < 2, `the marker sits on the pressed point (${marker.offsetPx}px)`);
-  await page.waitForFunction(() => document.getElementById("pivotGizmo").hidden === true, null, { timeout: 5000 });
-  console.log("✓ cursor pivot marker follows the press and fades out on its own");
+  assert(marker && marker.width >= 21 && marker.height >= 21, "the rotation marker is drawn into the orthographic canvas");
+  assert(marker.offset < 2, `the marker sits on the pressed point (${marker.offset}px)`);
+  await page.waitForTimeout(650);
+  assert.equal(await pivotPixels(page, pivotPoint), null, "the marker disappears after rotation stops");
+  console.log("✓ cursor pivot is visible in the canvas at the pressed point and clears after rotation");
   await verifyCursorZoom(page);
 
   await page.click("#brandLink");

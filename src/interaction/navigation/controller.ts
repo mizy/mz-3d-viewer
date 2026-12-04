@@ -476,9 +476,9 @@ export class ControllerHost implements CameraController {
    * about the focal point T and then translating by (I − R)(P − T) is exactly a rotation about P,
    * and translating the focal point along keeps the controller's `lookAt` consistent.
    */
-  setPivot(point: THREE.Vector3): void {
+  setPivot(point: THREE.Vector3, rotationAtPress: THREE.Quaternion): void {
     this.pivot = point.clone();
-    this.pivotQuaternion.copy(this.camera.quaternion);
+    this.pivotQuaternion.copy(rotationAtPress);
   }
 
   /** Forget the cursor pivot; the next rotation is about the focal point again. */
@@ -494,8 +494,7 @@ export class ControllerHost implements CameraController {
   private settlePivot(): void {
     const pivot = this.pivot;
     if (pivot === null || this.pivotQuaternion.equals(this.camera.quaternion)) return;
-    // Damping approaches zero without reaching it. Ignoring what the eye cannot see keeps the
-    // marker's linger timer from being pushed out by the last millionth of a degree.
+    // Damping approaches zero without reaching it. Ignore imperceptible rotation steps.
     const dot = Math.min(1, Math.abs(this.pivotQuaternion.dot(this.camera.quaternion)));
     if (2 * Math.acos(dot) < 1e-4) {
       this.pivotQuaternion.copy(this.camera.quaternion);

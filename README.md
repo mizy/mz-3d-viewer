@@ -53,6 +53,7 @@ pnpm verify:entities  # assembly hierarchy and right-click visibility on STEP an
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
 pnpm verify:measure-features # CAD edges and planar measurements against analytic dimensions
 pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
+pnpm verify:navigation # cursor anchoring through a held drag, wheel and continued drag
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
 pnpm verify:performance # dynamic graphics profiles, named views and WebGPU draw comparison
 pnpm verify:large-step  # STEP batching, picking and same-tab reopen performance
@@ -108,6 +109,9 @@ const viewer = await createModelViewer(canvas, { quality: "standard", edges: tru
 await viewer.load(fileInput.files[0]);   // STEP / IGES / BREP / 3MF / STL / OBJ / glTF
 ```
 
+Drag with the left mouse button from a model surface to rotate around the pressed point. The viewer
+draws a small crosshair at the rotation centre in the canvas.
+
 Headless, when the geometry only has to land in your own scene:
 
 ```ts
@@ -145,8 +149,8 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Projection:** use 正交 (Orthographic) or 透视 (Perspective) under the NavCube. Orthographic keeps parallel geometry parallel. The switch preserves the camera pose and the scale at the focal point, and the choice is remembered across reloads.
 - **Camera model:** the sidebar picks between 轨道 Orbit (target-locked, poles clamped), 旋转球 Arcball (no polar clamp, unlimited flipping) and 轨迹球 Trackball (free rolling, closest to a traditional CAD feel). All three work in either projection and share framing, section, NavCube and screenshot behaviour; the choice is remembered too.
 - **Named views:** under 场景设置 → 视角操作, save an inspection view with its camera, part selection, visibility, transparency, exploded state and section planes. Reopen the same local file at the same CAD precision to recover its views. Use 仅恢复选集 to recall only the named selection.
-- **Wheel zoom:** point at a detail and scroll to enlarge or reduce it. The detail stays under the pointer in both projections, with Orbit, Arcball and Trackball.
-- **Cursor pivot:** pressing the left button on a part makes the point under the cursor the centre of the next rotation, so the part stays put while the rest swings — UVF's cursor point. Pressing empty space, the NavCube, or a framing action goes back to the framed centre. The camera is not moved when the pivot changes: the host re-expresses whatever the controller rotated as a rotation about that point, which is why a press never shifts the image. A crosshair marker (26 CSS px, DOM overlay so it stays crisp on retina) sits on the centre while you rotate and fades a moment after the last rotation.
+- **Wheel zoom:** point at a detail and scroll to enlarge or reduce it. The detail stays under the pointer in both projections, with Orbit, Arcball and Trackball. Wheel zoom also works while holding the left button to rotate.
+- **Cursor pivot:** pressing the left button on a part makes the point under the cursor the centre of the next rotation, so the part stays put while the rest swings — UVF's cursor point. Pressing empty space, the NavCube, or a framing action goes back to the framed centre. The camera is not moved when the pivot changes: the host re-expresses whatever the controller rotated as a rotation about that point, which is why a press never shifts the image. A crosshair is drawn into the canvas at the rotation centre and clears shortly after release.
 - **Right-click menu:** right-click a surface to fit, hide or isolate the part under the pointer or hide its model. With a part selected, right-click empty canvas to hide or isolate the selection within its model. Use Show All to restore visibility across the scene. The menu opens on right-button release so a right-drag still pans the camera.
 - **Home:** the MZ logo (top-left) clears the scene and returns to the landing state in place, without a reload; the anchor keeps its `href`, so ⌘/middle click still opens a clean copy. It carries a full 44px target with hover feedback.
 - **Grid:** off on first load. The sidebar switch or `g` turns the floor grid on.

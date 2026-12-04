@@ -4,3 +4,36 @@ export async function openTool(page, selector, action = "click") {
   if (!(await menu.isVisible())) await page.locator("#toolsToggle")[action]();
   await menu.locator(selector)[action]();
 }
+
+/** Measure the mint pivot glyph in a captured GPU frame, in CSS pixels. */
+export async function pivotPixels(page, { x, y }) {
+  return page.evaluate(async ({ x, y }) => {
+    const stage = window.__mzViewer?.stage ?? window.__pkg.viewer.stage;
+    const rect = stage.renderer.domElement.getBoundingClientRect();
+    const image = new Image();
+    image.src = await stage.captureNextFrame();
+    await image.decode();
+    const scaleX = image.width / rect.width, scaleY = image.height / rect.height;
+    const width = Math.ceil(36 * scaleX), height = Math.ceil(36 * scaleY);
+    const left = Math.floor((x - rect.left - 18) * scaleX);
+    const top = Math.floor((y - rect.top - 18) * scaleY);
+    const ctx = new OffscreenCanvas(width, height).getContext("2d");
+    ctx.drawImage(image, -left, -top);
+    const { data } = ctx.getImageData(0, 0, width, height);
+    let minX = width, maxX = -1, minY = height, maxY = -1;
+    for (let i = 0; i < width * height; i++) {
+      const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+      if (g < 120 || g - r < 16 || g - b < 8 || b - r < 5) continue;
+      const px = i % width, py = Math.floor(i / width);
+      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+      minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+    }
+    if (maxX < 0) return null;
+    const centerX = rect.left + (left + (minX + maxX + 1) / 2) / scaleX;
+    const centerY = rect.top + (top + (minY + maxY + 1) / 2) / scaleY;
+    return {
+      width: (maxX - minX + 1) / scaleX, height: (maxY - minY + 1) / scaleY,
+      offset: Math.hypot(centerX - x, centerY - y)
+    };
+  }, { x, y });
+}

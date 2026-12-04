@@ -70,13 +70,14 @@ export class CameraNavigation {
   interrupt(): void { this.viewTransition = null; }
 
   /** Move the cursor pivot, or clear it, and keep its marker in step. */
-  setPivot(point: THREE.Vector3 | null): void {
-    if (point === null) {
-      this.controls.clearPivot();
-      this.host.onPivotCleared();
-      return;
-    }
-    this.controls.setPivot(point);
+  clearPivot(): void {
+    this.controls.clearPivot();
+    this.host.onPivotCleared();
+  }
+
+  setPivot(point: THREE.Vector3, rotationAtPress: THREE.Quaternion): void {
+    this.controls.setPivot(point, rotationAtPress);
+    this.host.invalidate();
   }
 
   get controllerKind(): ControllerKind {
@@ -89,6 +90,7 @@ export class CameraNavigation {
       return;
     }
     this.viewTransition = null;
+    this.clearPivot();
     this.controls.settle();
     this.controls.setKind(kind);
   }
@@ -96,7 +98,7 @@ export class CameraNavigation {
   fitBounds(box: THREE.Box3, animate: boolean): void {
     this.host.invalidate();
     this.viewTransition = null;
-    this.setPivot(null);
+    this.clearPivot();
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 0.001);
     const distance = this.fitDistance(radius);
@@ -132,7 +134,7 @@ export class CameraNavigation {
   /** @entry Frame the active model from a face, edge or corner direction. */
   setViewDirection([x, y, z]: ViewDirection, animate = true): void {
     this.host.invalidate();
-    this.setPivot(null);
+    this.clearPivot();
     const bounds = this.host.bounds();
     const target = bounds === null || bounds.isEmpty()
       ? new THREE.Vector3(0, 0, 0)
@@ -187,7 +189,7 @@ export class CameraNavigation {
   /** @entry Recall a viewpoint through the same camera and controls used by navigation. */
   restoreCameraView(view: CameraView): void {
     this.viewTransition = null;
-    this.setPivot(null);
+    this.clearPivot();
     this.setProjection(view.projection);
     this.camera.position.copy(view.position);
     this.camera.quaternion.copy(view.rotation);
@@ -210,6 +212,7 @@ export class CameraNavigation {
       return;
     }
     this.viewTransition = null;
+    this.clearPivot();
     this.controls.settle();
     const height = this.visibleHeight();
     const next = projection === "orthographic" ? this.orthographicCamera : this.perspectiveCamera;
@@ -312,7 +315,7 @@ export class CameraNavigation {
   rotateView(horizontal: number, vertical: number): void {
     this.viewTransition = null;
     // The NavCube rotates about the framed centre, not about wherever the last press landed.
-    this.setPivot(null);
+    this.clearPivot();
     this.controls.rotateView(horizontal, vertical);
   }
 
