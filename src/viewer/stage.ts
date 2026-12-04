@@ -133,6 +133,7 @@ export class Stage {
   private readonly faceSections = new WeakMap<ModelHandle, FaceSection>();
   /** Crosshair on the point the next drag orbits around. */
   private readonly pivotGizmo: PivotGizmo;
+  private pendingPivot: AbortSignal | null = null;
   /** Proxy scene and cached id buffer behind every hover and click. */
   private readonly picker: SurfacePicker;
   /** The UI projects measurements and scale after camera and model matrices settle. */
@@ -178,7 +179,8 @@ export class Stage {
     bindNavigationInput(canvas, {
       interrupt: () => { this.navigation.interrupt(); this.frameLoop.request(); },
       requestFrame: () => this.frameLoop.request(),
-      pivot: (x, y) => { if (this.models.length) void this.pivotFromPointer(x, y); }
+      pivot: (x, y, signal) => this.pivotFromPointer(x, y, signal),
+      wheelWhileDragging: event => this.controls.wheelWhileDragging(event)
     }, this.gestures.signal);
     this.invalidate();
   }
@@ -577,14 +579,16 @@ export class Stage {
   }
 
   /** @entry Make the surface point under a left press the point the next drag orbits around. */
-  private async pivotFromPointer(clientX: number, clientY: number): Promise<void> {
-    const hit = await this.pick(clientX, clientY, { exact: true });
-    // Empty space goes back to orbiting the framed centre, like any viewer without a pivot.
-    if (hit === null || hit.localPoint === null) {
-      this.navigation.setPivot(null);
-      return;
+  private async pivotFromPointer(clientX: number, clientY: number, signal: AbortSignal): Promise<void> {
+    this.navigation.setPivot(null);
+    if (!this.models.length) return;
+    this.pendingPivot = signal;
+    try {
+      const hit = await this.pick(clientX, clientY, { exact: true });
+      if (!signal.aborted && hit?.localPoint) this.navigation.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()));
+    } finally {
+      if (this.pendingPivot === signal) this.pendingPivot = null;
     }
-    this.navigation.setPivot(hit.mesh.localToWorld(hit.localPoint.clone()));
   }
 
   /** Project an interaction anchor through the current part pose and clipping planes. */
@@ -1135,7 +1139,8 @@ export class Stage {
       this.applyExplode(handle, THREE.MathUtils.lerp(explosion.from, handle.explodeTarget!, t * t * (3 - 2 * t)));
       if (t === 1) handle.explodeTransition = null;
     }
-    this.navigation.update(now);
+    // Keep the press pose until the depth readback has resolved. Navigation input buffers its drag in the meantime.
+    if (!this.pendingPivot || this.pendingPivot.aborted) this.navigation.update(now);
   }
 
   dispose(): void {

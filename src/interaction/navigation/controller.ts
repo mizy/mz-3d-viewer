@@ -33,6 +33,8 @@ export type CameraController = {
    */
   shiftAnchor(delta: THREE.Vector3): void;
   update(): void;
+  /** Handles a wheel step that must be applied separately from drag rotation. */
+  wheelWhileDragging?(event: WheelEvent): void;
   /** Rotates the camera around the focal point by a screen-space delta (NavCube drag / arrow keys). */
   rotateView(horizontal: number, vertical: number): void;
   /**
@@ -52,6 +54,37 @@ export type CameraController = {
 
 const _offset = new THREE.Vector3();
 const _axis = new THREE.Vector3();
+const _wheelRay = new THREE.Vector3();
+const _wheelAnchor = new THREE.Vector3();
+
+type CursorDolly = Pick<OrbitControls, "domElement" | "target" | "minDistance" | "maxDistance" | "minZoom" | "maxZoom">;
+
+/** Keep the cursor ray fixed without advancing the controller's rotation or damping. */
+function dollyAtCursor(camera: THREE.Camera, controls: CursorDolly, event: WheelEvent, scale: number): boolean {
+  const rect = controls.domElement?.getBoundingClientRect();
+  if (!rect?.width || !rect.height || scale === 1 || !Number.isFinite(scale) || scale <= 0) return false;
+  const x = 2 * (event.clientX - rect.left) / rect.width - 1;
+  const y = 1 - 2 * (event.clientY - rect.top) / rect.height;
+  camera.updateWorldMatrix(true, false);
+
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const distance = camera.position.distanceTo(controls.target);
+    const next = THREE.MathUtils.clamp(distance * scale, controls.minDistance, controls.maxDistance);
+    _wheelRay.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+    camera.position.addScaledVector(_wheelRay, distance - next);
+    controls.target.copy(_wheelRay.set(0, 0, -next).applyQuaternion(camera.quaternion).add(camera.position));
+  } else if (camera instanceof THREE.OrthographicCamera) {
+    _wheelAnchor.set(x, y, 0).unproject(camera);
+    camera.zoom = THREE.MathUtils.clamp(camera.zoom / scale, controls.minZoom, controls.maxZoom);
+    camera.updateProjectionMatrix();
+    _wheelRay.set(x, y, 0).unproject(camera);
+    _wheelAnchor.sub(_wheelRay);
+    camera.position.add(_wheelAnchor);
+    controls.target.add(_wheelAnchor);
+  }
+  camera.updateWorldMatrix(true, false);
+  return true;
+}
 
 /**
  * Orbits the camera without a controller: azimuth around the camera's own up axis, then pitch
@@ -106,6 +139,13 @@ class OrbitAdapter implements CameraController {
 
   update(): void {
     this.controls.update();
+  }
+
+  wheelWhileDragging(event: WheelEvent): void {
+    if (!this.controls.enabled || !this.controls.enableZoom) return;
+    const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const scale = Math.pow(0.95, -event.deltaY * units * this.controls.zoomSpeed * 0.01);
+    if (dollyAtCursor(this.controls.object, this.controls, event, scale)) this.notifyChange();
   }
 
   shiftAnchor(): void {}
@@ -282,6 +322,16 @@ class TrackballAdapter implements CameraController {
     this.camera.updateMatrixWorld();
   }
 
+  wheelWhileDragging(event: WheelEvent): void {
+    const { controls } = this;
+    if (!controls.enabled || controls.noZoom) return;
+    // Apply the wheel's approximate total damped scale in one step, so it cannot
+    // continue shifting the camera around the old wheel cursor during the next rotation.
+    const units = event.deltaMode === 1 ? 0.01 : event.deltaMode === 2 ? 0.025 : 0.00025;
+    const scale = Math.exp(event.deltaY * units * controls.zoomSpeed / controls.dynamicDampingFactor);
+    if (dollyAtCursor(this.camera, controls, event, scale)) this.notifyChange();
+  }
+
   private focalHalfHeight(): number {
     const depth = this.camera instanceof THREE.PerspectiveCamera ? this.camera.position.distanceTo(this.target) : 1;
     return depth / this.camera.projectionMatrix.elements[5];
@@ -404,6 +454,17 @@ export class ControllerHost implements CameraController {
   update(): void {
     this.current.update();
     this.settlePivot();
+  }
+
+  wheelWhileDragging(event: WheelEvent): boolean {
+    // Apply an already processed pointermove's pivot correction before taking the wheel ray.
+    this.settlePivot();
+    if (!this.current.wheelWhileDragging) {
+      this.camera.updateWorldMatrix(true, false);
+      return false;
+    }
+    this.current.wheelWhileDragging(event);
+    return true;
   }
 
   /**
