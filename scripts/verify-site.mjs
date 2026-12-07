@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { chooseDisplayMode, openTool } from "./viewerUi.mjs";
+import { chromeGpuArgs } from "./chromeArgs.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const samples = path.join(root, "samples");
@@ -60,7 +61,7 @@ if (server !== null) {
 }
 console.log(`目标：${siteUrl}（${remoteUrl === null ? "本地 dist" : "线上部署"}，${headless ? "headless" : "有头"} Chrome）`);
 
-const browser = await chromium.launch({ channel: "chrome", headless });
+const browser = await chromium.launch({ channel: "chrome", headless, args: chromeGpuArgs });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const consoleErrors = [];
 const pageErrors = [];

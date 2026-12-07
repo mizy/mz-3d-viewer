@@ -1,10 +1,11 @@
 /** Two opaque faces 0.01 mm apart on a phone-sized part. The green front face must win every depth test. */
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { chromeGpuArgs } from "./chromeArgs.mjs";
 
 const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const url = option("url") ?? "http://localhost:8899/";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: chromeGpuArgs });
 const page = await browser.newPage({ viewport: { width: 960, height: 720 }, reducedMotion: "reduce", serviceWorkers: "block" });
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));

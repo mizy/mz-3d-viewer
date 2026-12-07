@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    // Several loops copy a live collection before removing entries from it.
+    "unicorn/no-useless-spread": "off",
+    // Verification scripts use new Array(n) for sparse grids.
+    "unicorn/no-new-array": "off"
+  }
+}

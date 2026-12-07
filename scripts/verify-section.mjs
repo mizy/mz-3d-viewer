@@ -2,11 +2,12 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { openTool } from "./viewerUi.mjs";
+import { chromeGpuArgs } from "./chromeArgs.mjs";
 
 const arg = key => process.argv.find(value => value.startsWith(`--${key}=`))?.slice(key.length + 3);
 const url = arg("url") ?? "http://localhost:8899/";
 const offline = process.argv.includes("--offline");
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: chromeGpuArgs });
 const context = await browser.newContext({ viewport: { width: 1295, height: 888 },
   serviceWorkers: offline ? "allow" : "block", reducedMotion: "reduce" });
 const page = await context.newPage();

@@ -62,7 +62,7 @@ async function handleNavigate(request) {
       await cache.put(new Request("./index.html"), fresh.clone());
       return fresh;
     }
-  } catch (error) {
+  } catch {
     // offline: fall through to the cached shell
   }
   const cache = await caches.open(SHELL_CACHE);

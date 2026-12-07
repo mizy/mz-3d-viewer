@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm typecheck
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Select the Mesa software Vulkan adapter
+        run: |
+          shopt -s nullglob
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          if (( ${#drivers[@]} == 0 )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+            drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          fi
+          test -r "${drivers[0]:-}"
+          printf 'VK_DRIVER_FILES=%s\n' "${drivers[0]}" >> "$GITHUB_ENV"
+      - name: Serve dist/ at the site root
+        run: |
+          node scripts/serve-dist.mjs / 8901 &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:8901/ >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo 'dist server did not start' >&2
+          exit 1
+      - name: Built-site acceptance
+        run: pnpm verify --headless
+        timeout-minutes: 8
+      - name: Section contours and caps
+        run: pnpm verify:section --url=http://127.0.0.1:8901/
+        timeout-minutes: 4
+      - name: Depth ordering
+        run: pnpm verify:depth --url=http://127.0.0.1:8901/
+        timeout-minutes: 4
+      - name: Pressure colors and probes
+        run: pnpm verify:pressure --url=http://127.0.0.1:8901/
+        timeout-minutes: 4

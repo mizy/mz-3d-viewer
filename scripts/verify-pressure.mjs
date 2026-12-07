@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { openTool } from "./viewerUi.mjs";
+import { chromeGpuArgs } from "./chromeArgs.mjs";
 
 const url = process.argv.find(arg => arg.startsWith("--url="))?.slice(6) ?? "http://localhost:8899/";
 const webmcp = process.argv.includes("--webmcp");
 const fallback = process.argv.includes("--fallback");
 const browser = await chromium.launch({ channel: "chrome", headless: true,
-  args: webmcp ? ["--enable-blink-features=WebMCP"] : [] });
+  args: [...chromeGpuArgs, ...(webmcp ? ["--enable-blink-features=WebMCP"] : [])] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
