@@ -5,7 +5,10 @@ const LINGER_MS = 400;
 
 /** @entry Draw a fixed-size crosshair at the world point the camera rotates around. */
 export class PivotGizmo {
-  private sprite: THREE.Sprite | null = null;
+  private marker: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  private readonly anchor = new THREE.Vector3();
+  private readonly view = new THREE.Vector3();
+  private shown = false;
   private readonly size = new THREE.Vector2();
   private hideTimer = 0;
   private dragging = false;
@@ -19,47 +22,66 @@ export class PivotGizmo {
 
   endGesture(): void {
     this.dragging = false;
-    if (this.sprite?.visible) this.hideTimer = window.setTimeout(() => this.hide(), LINGER_MS);
+    if (this.shown) this.hideTimer = window.setTimeout(() => this.hide(), LINGER_MS);
   }
 
   showAt(point: THREE.Vector3): void {
     if (!this.dragging) return;
-    if (this.sprite === null) {
-      this.sprite = createSprite();
-      this.scene.add(this.sprite);
+    if (this.marker === null) {
+      this.marker = createMarker();
+      this.scene.add(this.marker);
     }
-    this.sprite.position.copy(point);
-    this.sprite.visible = true;
+    this.anchor.copy(point);
+    this.shown = true;
   }
 
-  /** SpriteNodeMaterial handles perspective depth. The projection sets the size in CSS pixels. */
-  sync(camera: THREE.Camera, renderer: THREE.WebGPURenderer): void {
-    if (!this.sprite?.visible) return;
+  /** Draw a camera-facing mesh at the anchor's screen position, inside the active depth range. */
+  sync(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, renderer: THREE.WebGPURenderer): void {
+    const marker = this.marker;
+    if (!marker || !this.shown) return;
+    camera.updateWorldMatrix(true, false);
+    this.view.copy(this.anchor).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -this.view.z;
+    marker.visible = depth > 0;
+    if (!marker.visible) return;
+
+    // A UI marker should survive a tight near/far fit. Moving it along the view ray
+    // preserves the clicked screen point while avoiding clip-plane precision loss.
+    const padding = (camera.far - camera.near) * 0.2;
+    const d = THREE.MathUtils.clamp(depth, camera.near + padding, camera.far - padding);
+    const perspective = "isPerspectiveCamera" in camera && camera.isPerspectiveCamera;
+    if (perspective) this.view.multiplyScalar(d / depth);
+    this.view.z = -d;
+    marker.position.copy(this.view).applyMatrix4(camera.matrixWorld);
+    marker.quaternion.copy(camera.quaternion);
     renderer.getSize(this.size);
     const projection = camera.projectionMatrix.elements;
-    this.sprite.scale.set(2 * SIZE_PX / (this.size.x * projection[0]),
-      2 * SIZE_PX / (this.size.y * projection[5]), 1);
+    const scale = perspective ? d : 1;
+    marker.scale.set(2 * SIZE_PX * scale / (this.size.x * projection[0]),
+      2 * SIZE_PX * scale / (this.size.y * projection[5]), 1);
   }
 
   hide(): void {
     window.clearTimeout(this.hideTimer);
     this.hideTimer = 0;
-    if (!this.sprite?.visible) return;
-    this.sprite.visible = false;
+    if (!this.shown) return;
+    this.shown = false;
+    if (this.marker) this.marker.visible = false;
     this.invalidate();
   }
 
   dispose(): void {
     window.clearTimeout(this.hideTimer);
-    if (this.sprite === null) return;
-    this.scene.remove(this.sprite);
-    this.sprite.material.map?.dispose();
-    this.sprite.material.dispose();
-    this.sprite = null;
+    if (this.marker === null) return;
+    this.scene.remove(this.marker);
+    this.marker.material.map?.dispose();
+    this.marker.material.dispose();
+    this.marker.geometry.dispose();
+    this.marker = null;
   }
 }
 
-function createSprite(): THREE.Sprite {
+function createMarker() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = SIZE_PX * 4;
   const ctx = canvas.getContext("2d")!;
@@ -87,11 +109,12 @@ function createSprite(): THREE.Sprite {
 
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.SpriteNodeMaterial({
-    map, sizeAttenuation: false, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+  const material = new THREE.MeshBasicMaterial({
+    map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
   });
-  const sprite = new THREE.Sprite(material);
-  sprite.frustumCulled = false;
-  sprite.renderOrder = 1000;
-  return sprite;
+  const marker = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  marker.visible = false;
+  marker.frustumCulled = false;
+  marker.renderOrder = 1000;
+  return marker;
 }
