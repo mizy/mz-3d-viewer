@@ -273,23 +273,30 @@ try {
     return { x: rect.left + (p.x + 1) * rect.width / 2, y: rect.top + (1 - p.y) * rect.height / 2 };
   });
   await page.mouse.move(pivotPoint.x, pivotPoint.y);
-  // Keep the press readback in flight while the user starts dragging.
+  // Hold the actual press pick, not whichever hover/readback happens to run first.
   await page.evaluate(() => {
-    const { renderer } = window.__pkg.viewer.stage;
-    const read = renderer.readRenderTargetPixelsAsync;
+    const { stage } = window.__pkg.viewer;
+    const pick = stage.pick;
     const gate = new Promise(resolve => { window.releasePivotReadback = resolve; });
-    renderer.readRenderTargetPixelsAsync = async function (...args) {
-      renderer.readRenderTargetPixelsAsync = read;
-      const sample = await read.apply(this, args);
+    stage.pick = async function (x, y, options) {
+      if (!options?.pointAtPress) return pick.call(this, x, y, options);
+      window.pivotPressStarted = true;
+      const result = await pick.call(this, x, y, options);
       await gate;
-      return sample;
+      window.pivotPressResolved = true;
+      stage.pick = pick;
+      return result;
     };
   });
   await page.mouse.down();
+  await page.waitForFunction(() => window.pivotPressStarted);
   await page.mouse.move(pivotPoint.x + 65, pivotPoint.y + 20, { steps: 6 });
   await page.evaluate(() => window.releasePivotReadback());
-  await page.waitForTimeout(500);
-  const marker = await pivotPixels(page, pivotPoint);
+  await page.waitForFunction(() => window.pivotPressResolved);
+  let marker = null;
+  for (let frame = 0; frame < 12 && !marker; frame++) {
+    marker = await pivotPixels(page, pivotPoint);
+  }
   await page.mouse.up();
   assert(marker && marker.width >= 21 && marker.width <= 26 && marker.height >= 21 && marker.offset < 2,
     `the embedded perspective canvas draws a small, centred rotation marker (${JSON.stringify(marker)})`);
@@ -300,12 +307,17 @@ try {
   const clock = await checkInPage("on-demand renderer clock", async () => {
     const { stage } = window.__pkg.viewer;
     const { renderer } = stage;
+    // This test is about the SDK clock, not damping from the preceding drag.
+    stage.setStandardView("front", false);
+    await stage.captureNextFrame();
     let ticks = 0;
     await new Promise(resolve => {
       renderer.setAnimationLoop(() => {
         if (++ticks === 3) renderer.setAnimationLoop(null).then(resolve);
       });
     });
+    // Drain the draw already queued by the final tick or the pivot cleanup.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const stopped = renderer.info.frame;
     await new Promise(resolve => setTimeout(resolve, 150));
     const idle = renderer.info.frame === stopped && ticks === 3;
