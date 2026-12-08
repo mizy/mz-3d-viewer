@@ -22,3 +22,32 @@ export { readSurfaceData } from "./readSurfaceData";
 export type { SurfaceDataset } from "../data/catalog/dataset";
 export type { AssemblyEntry, SurfacePart, PressureField } from "../data/arrays/surface";
 export { probePressure } from "../postprocessing/fields/pressure";
+
+export {
+  analyzePrintability,
+  DEFAULT_PRINTER as PRINTABILITY_PRINTER,
+  DEFAULT_PRINTABILITY_PARAMS,
+  PRINTABILITY_MATERIALS
+} from "../viewer/printability";
+export type {
+  PrintabilityBounds,
+  PrintabilityEstimate,
+  PrintabilityInput,
+  PrintabilityIssue,
+  PrintabilityMaterial,
+  PrintabilityMaterialId,
+  PrintabilityMesh,
+  PrintabilityMeshHealth,
+  PrintabilityOptions,
+  PrintabilityOrientationId,
+  PrintabilityOrientationOption,
+  PrintabilityOverhang,
+  PrintabilityParams,
+  PrintabilityPhase,
+  PrintabilityProgress,
+  PrintabilityReport,
+  PrintabilitySeverity,
+  PrintabilitySource,
+  PrintabilityThickness,
+  PrintabilityVec3
+} from "../viewer/printability";

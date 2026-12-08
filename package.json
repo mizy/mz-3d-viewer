@@ -33,6 +33,7 @@
     "verify:measure-features": "node scripts/verify-measure-features.mjs",
     "verify:inspection": "node scripts/verify-inspection.mjs",
     "verify:navigation": "node scripts/verify-navigation.mjs",
+    "verify:printability": "node scripts/verify-printability.mjs",
     "verify:storybook": "node scripts/verify-storybook.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",
     "verify:performance": "node scripts/verify-performance.mjs",

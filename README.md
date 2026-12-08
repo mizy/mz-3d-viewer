@@ -53,6 +53,7 @@ pnpm verify:entities  # assembly hierarchy and right-click visibility on STEP an
 pnpm verify:tools     # touch, NavCube and explode checks against the running dev server
 pnpm verify:measure-features # CAD edges and planar measurements against analytic dimensions
 pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
+pnpm verify:printability # cube volume, thin-wall grading, orientation advice and screenshot
 pnpm verify:navigation # cursor anchoring through a held drag, wheel and continued drag
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
 pnpm verify:performance # dynamic graphics profiles, named views and WebGPU draw comparison
@@ -127,8 +128,22 @@ scene.add(root);
   `occt/`. If your bundler does not serve package assets, copy that directory into your static root
   and call `configureCadAssets({ baseUrl: "/static/mz-occt/" })` with its public URL before the first CAD read.
 - Exports: `parseModel`, `parseFiles`, `detectFormat`, `ACCEPTED_EXTENSIONS`, `CAD_QUALITY_PRESETS`,
-  `configureCadAssets`, `createModelViewer`, plus the `ParsedModel`, `ProgressReporter`,
-  `DisplayStyle` and `CadQuality` types.
+  `configureCadAssets`, `createModelViewer`, `analyzePrintability`, plus the `ParsedModel`,
+  `ProgressReporter`, `DisplayStyle`, `CadQuality`, `PrintabilityReport`, `PrintabilityParams`
+  and related printability types.
+
+Headless printability analysis takes a merged mesh and returns the same report the panel exports:
+
+```ts
+import { analyzePrintability, DEFAULT_PRINTABILITY_PARAMS } from "@mizy/mz-3d-viewer";
+
+const report = analyzePrintability({
+  mesh: { positions, index },          // world-space, millimetres
+  params: { ...DEFAULT_PRINTABILITY_PARAMS, voxelSizeMm: 0.6 },
+  source: { name: "bracket.stl", format: "stl", objectCount: 1, mmPerUnit: 1 }
+});
+console.log(report.grade, report.thickness.minThicknessMm, report.orientation.recommended);
+```
 
 ## Open models from Finder
 
@@ -200,6 +215,52 @@ For the real-file explosion regression, pass `--model=/path/to/assembly.step` to
 against the production preview. It compares assembly bounding boxes at 25%, 100% and 200%, source
 array identity and exact restoration at zero, after the app and engine have been cached offline.
 Pass the GT8 back assembly as `--model` to `verify:geometry-checks` to check its camera trim pair.
+
+## 打印检查
+
+工具栏 **工具 → 打印检查** 对当前已加载模型做一次可打印性预检：参数面板 → 结果面板 →
+问题分级 → 6 向摆放对比 → 导出 JSON。分析直接复用场景里的网格，不要求再次上传文件。
+
+![打印检查面板](outputs/screenshots/printability.png)
+
+参数：
+
+- **喷嘴**：挤出线宽基准。最小壁厚红/黄阈值按 4×/6× 喷嘴直径计算。
+- **层高**：层数与打印时间粗估的输入。
+- **材料**：PLA 1.24 / PETG 1.27 / ABS 1.04 g/cm³，用于重量估算。
+- **体素**：壁厚距离场的网格边长。越小越准也越慢；超过单轴 180 或总单元 4.5M 时自动放大并标注。
+- **悬垂阈值**：朝下表面与水平面的夹角超过该值才计入悬垂，默认 45°。
+- **填充率**：只影响重量与时间估算，不改变几何和壁厚。
+
+输出包含：包围盒、体积、表面积、悬垂面积占比、最小壁厚与位置、细杆/最小特征警告、
+重量与时间粗估、6 个轴对齐方向的评分和推荐方向。问题分为红/黄/绿，红色代表需要先处理
+（非封闭网格、明显悬垂、壁厚不足、超出 256 mm 立方构建体积等），黄色代表建议检查。
+
+算法边界：
+
+- **体素精度**：最小壁厚来自表面体素化 + 射线奇偶填充 + 3D 欧氏距离场 + 内法线射线。
+  结果带约 ±1 个体素的量化误差；最薄处落在分辨率下限时会明确提示，需用更小体素复测。
+- **多对象**：3MF / 装配体会把场景里的所有网格（包括暂时隐藏的部件）合并成一个整体分析；
+  面板会写明对象数。不区分对象各自的摆放、支撑或装配间隙。
+- **非流形网格**：体积按散度定理计算，壁厚依赖封闭体素填充。开放边、非流形边或朝向
+  不一致会让体积、壁厚和悬垂失真；报告会先给红色拓扑问题，建议在切片器修复后复测。
+- **单位**：STL 没有单位声明，默认按毫米；STEP/3MF 等已换算为毫米。源单位未知时面板会提示。
+- **方向建议**：只比较 ±X/±Y/±Z 六个轴对齐方向；评分 = 悬垂占比 × 85 + 相对高度 × 15，
+  不模拟支撑、桥接、回抽或真实切片路径。
+- **计算位置**：分析是纯函数，运行在 Web Worker 里；面板显示阶段进度，取消会终止 worker，
+  不阻塞主线程。
+
+验收：
+
+```bash
+pnpm dev
+pnpm verify:printability
+```
+
+脚本在真实 Chrome 中加载 `samples/stl/cube.stl`、`thin_box.stl`、`overhang.stl`，断言立方体
+体积误差 <5%、薄壁盒产生红色壁厚问题、悬垂件的悬垂比例 >0 且推荐方向不再是默认 +Z，并写出
+`outputs/screenshots/printability.png`。这三个 STL 由原 `mz-print-check` 的
+`scripts/generate-samples.mjs` 程序化生成，不含第三方模型素材。
 
 ## Architecture
 

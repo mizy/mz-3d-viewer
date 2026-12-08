@@ -7,6 +7,7 @@ import { createEntities } from "./entities";
 import { createPressureLegend } from "./pressureLegend";
 import pressureDemo from "../../samples/pressure/plate.vtp?raw";
 import { createInspection } from "./inspection";
+import { createPrintability } from "./printability";
 import { createContextMenu } from "./contextMenu";
 import { bindDisplayMenu } from "./displayMenu";
 import { createNavCube } from "./navCube";
@@ -125,6 +126,7 @@ export function createApp(stage: Stage): AppHandle {
     renderStats();
   });
   fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
+  const printability = createPrintability(stage, toast);
 
   const pressure = createPressureLegend(() => {
     const model = stage.active;
@@ -267,6 +269,7 @@ export function createApp(stage: Stage): AppHandle {
     el<HTMLElement>("pickModeControl").hidden = active === null;
     renderMaterialControls();
     inspection.syncModel();
+    printability.refresh();
     fitAllBtn.disabled = !stage.modelList.some(({ root }) => root.visible);
     el<HTMLButtonElement>("fitBtn").disabled = active === null;
     if (stage.modelList.length === 0) {
@@ -828,6 +831,8 @@ export function createApp(stage: Stage): AppHandle {
     stage,
     backend: "webgpu",
     capture,
+    printability: () => printability.report(),
+    runPrintability: () => printability.run(),
     cadEngine: () => cadEngineState,
     setController: (kind) => applyController(kind, false),
     setProjection: applyProjection,

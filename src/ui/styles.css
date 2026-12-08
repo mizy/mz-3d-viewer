@@ -320,3 +320,44 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 .pressure-legend label { display: inline-flex; align-items: center; min-height: 36px; gap: 5px; cursor: pointer; }
 .pressure-legend output { margin-left: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .app:has(#measurePanel:not([hidden]), #entitiesPanel:not([hidden]), #materialPanel:popover-open, #explodePanel:popover-open) .pressure-legend { visibility: hidden; }
+
+/* Printability preflight panel */
+.printability-panel { position: fixed; z-index: 3; top: 84px; left: max(20px, env(safe-area-inset-left)); width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - var(--dock-clearance) - 16px); overflow-y: auto; margin: 0; padding: 16px 18px 18px; border-radius: 20px; color: var(--text); scrollbar-width: thin; scrollbar-color: #33483e transparent; }
+.print-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.print-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.print-head h2 small { margin-left: 6px; color: var(--muted); font-size: 10px; font-weight: 400; }
+.print-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-top: 12px; }
+.print-form label { display: grid; gap: 3px; color: var(--muted); font-size: 10px; }
+.print-form input, .print-form select { width: 100%; min-height: 34px; padding: 4px 8px; font-size: 13px; }
+.print-form .print-infill { grid-column: 1 / -1; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+.print-form .print-infill input { min-height: 32px; }
+.print-form output { color: var(--accent); font: 12px ui-monospace, monospace; }
+.print-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.print-actions .btn { min-height: 38px; flex: 1; }
+.print-progress { margin-top: 10px; }
+.print-progress .progress-label { margin-bottom: 5px; }
+.printability-panel h3 { margin: 16px 0 7px; font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: .04em; }
+.print-grade { margin-top: 12px; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.print-grade.red { color: #ffb4ad; background: #ff574612; border: 1px solid #ff574640; }
+.print-grade.yellow { color: #ffe08a; background: #ffc44a12; border: 1px solid #ffc44a40; }
+.print-grade.green { color: var(--accent); background: #b7fbd812; border: 1px solid #b7fbd840; }
+.print-metrics { margin: 10px 0 0; }
+.print-issues { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.print-issue { display: grid; gap: 2px; padding: 8px 10px; border-left: 3px solid; border-radius: 7px; background: #ffffff06; font-size: 11px; line-height: 1.65; }
+.print-issue strong { font-size: 12px; font-weight: 600; }
+.print-issue span { color: var(--muted); }
+.print-issue.red { border-color: #ff5746; }
+.print-issue.yellow { border-color: #ffc44a; }
+.print-issue.green { border-color: var(--accent); color: var(--muted); }
+.print-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.print-table th { padding: 5px 4px; color: var(--muted); font-weight: 500; text-align: right; }
+.print-table th:first-child, .print-table td:first-child { text-align: left; }
+.print-table td { padding: 5px 4px; border-top: 1px solid var(--line); text-align: right; }
+.print-table tr.recommended td { color: var(--accent); background: #b7fbd80d; }
+.printability-panel .panel-note { line-height: 1.6; }
+.printability-panel > #printabilityResults > .btn { width: 100%; margin-top: 14px; }
+
+@media (max-width: 640px) {
+  .printability-panel { inset: auto 12px var(--dock-clearance); top: auto; width: auto; max-height: 62dvh; padding: 14px; }
+  .print-form { grid-template-columns: 1fr 1fr; }
+}

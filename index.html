@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="./src/ui/styles.css" />
 </head>
 <body>
-<svg class="icon-defs" aria-hidden="true"><defs><symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 21 8v9l-9 5-9-5V8l9-5Z M3 8l9 5 9-5 M12 13v9"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16 M4 17h16 M8 4v6 M16 14v6"/></symbol><symbol id="i-explode" viewBox="0 0 24 24"><path d="m12 8 5 4-5 4-5-4 5-4Z M12 2v3 M12 19v3 M2 7l3 2 M19 15l3 2 M2 17l3-2 M19 9l3-2"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M6 18 18 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14 m-6-6 6 6-6 6"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8 M5 10v11h5v-7h4v7h5V10"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5V10Z"/></symbol></defs></svg>
+<svg class="icon-defs" aria-hidden="true"><defs><symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 21 8v9l-9 5-9-5V8l9-5Z M3 8l9 5 9-5 M12 13v9"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16 M4 17h16 M8 4v6 M16 14v6"/></symbol><symbol id="i-explode" viewBox="0 0 24 24"><path d="m12 8 5 4-5 4-5-4 5-4Z M12 2v3 M12 19v3 M2 7l3 2 M19 15l3 2 M2 17l3-2 M19 9l3-2"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M6 18 18 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14 m-6-6 6 6-6 6"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8 M5 10v11h5v-7h4v7h5V10"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5V10Z"/></symbol><symbol id="i-print" viewBox="0 0 24 24"><path d="M4 17h16 M6 17v4h12v-4 M8 17V9h8v8 M12 9V3 M9 6l3-3 3 3"/></symbol></defs></svg>
 <main id="webgpuUnavailable" class="drop-hint" hidden>
   <div class="drop-hint-inner" role="alert">
     <h1>当前环境无法使用 WebGPU</h1>
@@ -130,6 +130,42 @@
     <div class="measure-options"><output id="measureValue" aria-live="polite"></output><button id="measureReset" class="text-btn" type="button" disabled>清除</button></div>
     <p id="measureDetails" hidden></p>
   </section>
+  <section id="printabilityPanel" class="printability-panel glass" aria-label="打印检查" hidden>
+    <div class="print-head">
+      <h2>打印检查 <small>可打印性预检</small></h2>
+      <button id="printabilityClose" class="icon-btn" type="button" aria-label="关闭打印检查">×</button>
+    </div>
+    <div class="print-form">
+      <label>喷嘴 (mm)<input id="printNozzle" type="number" min="0.1" max="2" step="0.1" /></label>
+      <label>层高 (mm)<input id="printLayer" type="number" min="0.05" max="1.2" step="0.05" /></label>
+      <label>材料<select id="printMaterial"></select></label>
+      <label>体素 (mm)<input id="printVoxel" type="number" min="0.2" max="5" step="0.1" /></label>
+      <label>悬垂阈值 (°)<input id="printOverhang" type="number" min="1" max="89" step="1" /></label>
+      <label class="print-infill">填充率 <input id="printInfill" type="range" min="0" max="100" step="5" /><output id="printInfillValue" for="printInfill">15%</output></label>
+    </div>
+    <div class="print-actions">
+      <button id="printabilityRun" class="btn btn-primary" type="button">开始检查</button>
+      <button id="printabilityCancel" class="text-btn" type="button" hidden>取消</button>
+    </div>
+    <div id="printabilityProgress" class="print-progress" role="status" hidden>
+      <div id="printabilityProgressLabel" class="progress-label">准备…</div>
+      <div class="progress-track"><div id="printabilityProgressBar" class="progress-bar"></div></div>
+    </div>
+    <p id="printabilitySourceNote" class="panel-note"></p>
+    <div id="printabilityResults" hidden>
+      <div id="printabilityGrade" class="print-grade"></div>
+      <dl id="printabilityMetrics" class="stats print-metrics"></dl>
+      <h3>问题</h3>
+      <ul id="printabilityIssues" class="print-issues"></ul>
+      <h3>方向对比</h3>
+      <table class="print-table">
+        <thead><tr><th>方向</th><th>悬垂</th><th>高度</th><th>评分</th><th>可放</th></tr></thead>
+        <tbody id="printabilityOrientations"></tbody>
+      </table>
+      <p id="printabilitySuggestions" class="panel-note"></p>
+      <button id="printabilityExport" class="btn" type="button" disabled>导出 JSON</button>
+    </div>
+  </section>
   <aside id="pressureLegend" class="pressure-legend glass" aria-label="压力色标" hidden>
     <div><strong>压力</strong><span id="pressureUnit"></span></div>
     <div id="pressureRamp" class="pressure-ramp"></div>
@@ -152,6 +188,7 @@
     <button id="materialBtn" class="dock-btn" type="button" popovertarget="materialPanel" disabled><span class="material-icon" aria-hidden="true"></span><span>材质</span></button>
     <button id="explodeBtn" class="dock-btn" type="button" popovertarget="explodePanel" disabled><svg class="icon" aria-hidden="true"><use href="#i-explode"/></svg><span>爆炸</span></button>
     <button id="measureBtn" class="dock-btn" type="button" aria-controls="measurePanel" aria-expanded="false" disabled><span class="ruler-icon" aria-hidden="true"></span><span>测量</span></button>
+    <button id="printabilityBtn" class="dock-btn" type="button" aria-controls="printabilityPanel" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg><span>打印检查</span></button>
     <button id="sidebarToggle" class="dock-btn" type="button" aria-controls="settingsPanel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>场景设置</span></button>
   </div>
   <span class="sr-only" id="statStatus" role="status">等待文件</span>
