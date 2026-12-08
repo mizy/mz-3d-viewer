@@ -248,23 +248,7 @@ export class CameraNavigation {
 
   /** @entry Fit depth to model bounds clipped to the current viewport. */
   updateDepthRange(bounds: readonly THREE.Box3[]): void {
-    const camera = this.camera;
-    this.viewDepth.update(camera, bounds);
-    const { near: visibleNear, far: visibleFar } = this.viewDepth;
-    if (visibleFar <= 0) return;
-    const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * 0.01, visibleFar * 1e-5, 1e-7);
-    const far = visibleFar + margin;
-    const orthographic = isOrthographic(camera);
-    const floor = orthographic ? 0 : Math.min(0.001, far * 1e-6);
-    // Leave visible faces clear of depth zero, where float depth-bias units get very small.
-    // Cap the padding so a nearly touching front bound keeps a useful near plane.
-    const front = Math.max(0, visibleNear);
-    const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * 0.025), front * 0.05);
-    const near = Math.max(floor, front - frontPadding);
-    if (camera.near === near && camera.far === far) return;
-    camera.near = near;
-    camera.far = far;
-    camera.updateProjectionMatrix();
+    this.viewDepth.apply(this.camera, bounds);
   }
 
   /** A sphere containing everything worth framing; the fallback matches the empty scene's grid. */

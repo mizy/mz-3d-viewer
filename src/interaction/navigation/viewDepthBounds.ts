@@ -33,6 +33,26 @@ export class ViewDepthBounds {
     for (const box of bounds) this.includeBox(box, camera);
   }
 
+  /** Fit depth planes without changing camera pose or magnification. */
+  apply(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, bounds: readonly THREE.Box3[]): void {
+    this.update(camera, bounds);
+    const { near: visibleNear, far: visibleFar } = this;
+    if (visibleFar <= 0) return;
+    const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * 0.01, visibleFar * 1e-5, 1e-7);
+    const far = visibleFar + margin;
+    const orthographic = ("isOrthographicCamera" in camera && camera.isOrthographicCamera);
+    const floor = orthographic ? 0 : Math.min(0.001, far * 1e-6);
+    // Leave visible faces clear of depth zero, where float depth-bias units get very small.
+    // Cap the padding so a nearly touching front bound keeps a useful near plane.
+    const front = Math.max(0, visibleNear);
+    const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * 0.025), front * 0.05);
+    const near = Math.max(floor, front - frontPadding);
+    if (camera.near === near && camera.far === far) return;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }
+
   private setSides(projection: THREE.Matrix4): void {
     const p = projection.elements;
     // clip x/y in [-w, w]. Use the side planes only so old near/far never exclude a new view.
@@ -66,7 +86,7 @@ export class ViewDepthBounds {
     else for (const face of BOX_FACES) this.includeFace(face);
     if (this.boxFar <= 0) return;
     // When the eye is inside a perspective box, the frustum apex also belongs to the intersection.
-    if (camera instanceof THREE.PerspectiveCamera && box.containsPoint(this.eye)) this.boxNear = 0;
+    if (("isPerspectiveCamera" in camera && camera.isPerspectiveCamera) && box.containsPoint(this.eye)) this.boxNear = 0;
     this.near = Math.min(this.near, this.boxNear);
     this.far = Math.max(this.far, this.boxFar);
   }

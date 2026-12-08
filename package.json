@@ -24,6 +24,7 @@
     "verify": "node scripts/verify-site.mjs",
     "verify:tools": "node scripts/verify-viewer-tools.mjs",
     "verify:depth": "node scripts/verify-depth.mjs",
+    "verify:animated-depth": "node scripts/verify-animated-depth.mjs",
     "verify:entities": "node scripts/verify-entities.mjs",
     "verify:selection-tools": "node scripts/verify-selection-tools.mjs",
     "verify:section": "node scripts/verify-section.mjs",

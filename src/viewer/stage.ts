@@ -9,6 +9,7 @@ import { cadFaceSpans } from "../renderer/geometry/cadFaces";
 import { millimetersPerUnit, type MeasurementUnit } from "../data/catalog/units";
 import type { SurfaceAnchor } from "../interaction/inspection/measurement";
 import { SceneSelection, type PickMode } from "../interaction/picking/selection";
+import { AnimatedDepthBounds, hasPoseMeshes } from "../interaction/navigation/animatedDepthBounds";
 import { bindNavigationInput } from "../interaction/navigation/navigationInput";
 import { importedSurfaceData } from "../renderer/geometry/importedSurfaces";
 import { ModelStore } from "../data/catalog/modelStore";
@@ -99,6 +100,7 @@ export class Stage {
   private readonly canvas: HTMLCanvasElement;
   private readonly grid: THREE.GridHelper;
   private readonly depthBounds: THREE.Box3[] = [];
+  private readonly animatedDepth = new Map<string, AnimatedDepthBounds>();
   private readonly gridBounds = new THREE.Box3();
   /** Reflections: without these, glass and bare metal have nothing to mirror. */
   private readonly environment = createStudioEnvironment();
@@ -230,6 +232,7 @@ export class Stage {
       explodeTransition: null
     };
     this.clippingGroup.add(handle.root);
+    if (parsed.format === "gltf" || hasPoseMeshes(parsed.root)) this.animatedDepth.set(id, new AnimatedDepthBounds());
     this.recomputeBounds(handle);
     handle.parts = collectParts(handle.root, handle.box);
     handle.hasCadEdges = handle.parts.some(({ mesh }) => cadFaceSpans(mesh.geometry) !== null);
@@ -332,6 +335,8 @@ export class Stage {
     handle.edgeBuild?.abort.abort();
     this.cancelExplodeLayout(handle);
     this.viewport.remove(handle);
+    this.animatedDepth.get(handleId)?.dispose();
+    this.animatedDepth.delete(handleId);
     this.clippingGroup.remove(handle.root);
     disposeAppearance(handle.appearance);
     disposeObject(handle.root);
@@ -1113,6 +1118,8 @@ export class Stage {
   get graphicsFrame(): GraphicsFrame | null { return this.frameLoop.graphicsFrame; }
   setGraphicsMode(mode: GraphicsMode): void { this.frameLoop.setGraphicsMode(mode); }
   private invalidate(): void { this.frameLoop.invalidate(); }
+  /** @entry Render after an external animation mixer, pose, or transform has changed a model. */
+  requestRender(): void { this.invalidate(); }
   captureNextFrame(): Promise<string> { return this.frameLoop.captureNextFrame(); }
 
   resize(): void {
@@ -1124,7 +1131,11 @@ export class Stage {
 
   private syncDepthRange(): void {
     this.depthBounds.length = 0;
-    for (const model of this.models) if (model.root.visible) this.depthBounds.push(model.box);
+    for (const model of this.models) {
+      if (!model.root.visible) continue;
+      const pose = this.animatedDepth.get(model.id);
+      this.depthBounds.push(pose ? pose.update(model.root) : model.box);
+    }
     if (this.grid.visible && this.grid.geometry.boundingBox) {
       this.depthBounds.push(this.gridBounds.copy(this.grid.geometry.boundingBox).translate(this.grid.position));
     }
@@ -1156,6 +1167,8 @@ export class Stage {
   dispose(): void {
     this.gestures.abort();
     this.frameLoop.dispose();
+    for (const bounds of this.animatedDepth.values()) bounds.dispose();
+    this.animatedDepth.clear();
     this.viewport.dispose();
     this.sectionDisplay.dispose();
     this.onRender = null;

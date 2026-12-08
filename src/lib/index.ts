@@ -51,3 +51,5 @@ export type {
   PrintabilityThickness,
   PrintabilityVec3
 } from "../viewer/printability";
+export { AnimatedDepthBounds } from "../interaction/navigation/animatedDepthBounds";
+export { ViewDepthBounds } from "../interaction/navigation/viewDepthBounds";

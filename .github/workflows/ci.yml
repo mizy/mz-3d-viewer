@@ -72,6 +72,19 @@ jobs:
       - name: Depth ordering
         run: pnpm verify:depth --url=http://127.0.0.1:8901/
         timeout-minutes: 4
+      - name: Animated model depth
+        run: |
+          pnpm exec vite --host 127.0.0.1 --port 5173 --strictPort &
+          for _ in $(seq 1 50); do
+            if curl -sf http://127.0.0.1:5173/ >/dev/null; then
+              pnpm verify:animated-depth --url=http://127.0.0.1:5173/
+              exit $?
+            fi
+            sleep 0.2
+          done
+          echo 'viewer dev server did not start' >&2
+          exit 1
+        timeout-minutes: 3
       - name: Pressure colors and probes
         run: pnpm verify:pressure --url=http://127.0.0.1:8901/
         timeout-minutes: 4
