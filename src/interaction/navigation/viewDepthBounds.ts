@@ -13,7 +13,7 @@ const vertices = (count: number) => Array.from({ length: count }, () => new THRE
 /** @entry Measure the part of each model bound that can project into the viewport. */
 export class ViewDepthBounds {
   near = Infinity;
-  far = 0;
+  far = -Infinity;
   private readonly corners = vertices(8);
   // Clipping a convex quad against each of four planes can add one vertex per plane.
   private readonly first = vertices(8);
@@ -21,11 +21,11 @@ export class ViewDepthBounds {
   private readonly sides = Array.from({ length: 4 }, () => new THREE.Plane());
   private readonly eye = new THREE.Vector3();
   private boxNear = Infinity;
-  private boxFar = 0;
+  private boxFar = -Infinity;
 
   update(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, bounds: readonly THREE.Box3[]): void {
     this.near = Infinity;
-    this.far = 0;
+    this.far = -Infinity;
     if (!bounds.length) return;
     camera.updateWorldMatrix(true, false);
     this.eye.setFromMatrixPosition(camera.matrixWorld);
@@ -37,16 +37,18 @@ export class ViewDepthBounds {
   apply(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, bounds: readonly THREE.Box3[]): void {
     this.update(camera, bounds);
     const { near: visibleNear, far: visibleFar } = this;
-    if (visibleFar <= 0) return;
-    const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * 0.01, visibleFar * 1e-5, 1e-7);
-    const far = visibleFar + margin;
+    if (!Number.isFinite(visibleNear) || !Number.isFinite(visibleFar)) return;
     const orthographic = ("isOrthographicCamera" in camera && camera.isOrthographicCamera);
-    const floor = orthographic ? 0 : Math.min(0.001, far * 1e-6);
-    // Leave visible faces clear of depth zero, where float depth-bias units get very small.
-    // Cap the padding so a nearly touching front bound keeps a useful near plane.
-    const front = Math.max(0, visibleNear);
-    const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * 0.025), front * 0.05);
-    const near = Math.max(floor, front - frontPadding);
+    const front = orthographic ? visibleNear : Math.max(0, visibleNear);
+    const margin = Math.max((visibleFar - front) * 0.01, Math.abs(visibleFar) * 1e-5, 1e-7);
+    const far = visibleFar + margin;
+    // Orthographic rays are parallel: moving the origin along the view direction does not
+    // move the image. Keep signed depths so that crossing the origin cannot slice the model.
+    // Perspective still needs positive near depth and must exclude geometry behind the eye.
+    const near = orthographic ? front - margin : Math.max(
+      Math.min(0.001, far * 1e-6),
+      front - Math.min(Math.max(margin, front * 0.025), front * 0.05)
+    );
     if (camera.near === near && camera.far === far) return;
     camera.near = near;
     camera.far = far;
@@ -72,7 +74,8 @@ export class ViewDepthBounds {
       corner.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z)
         .applyMatrix4(camera.matrixWorldInverse);
     }
-    if (this.corners.every(corner => corner.z >= 0)) return;
+    const perspective = "isPerspectiveCamera" in camera && camera.isPerspectiveCamera;
+    if (perspective && this.corners.every(corner => corner.z >= 0)) return;
     let entirelyInside = true;
     for (const plane of this.sides) {
       let inside = 0;
@@ -81,12 +84,12 @@ export class ViewDepthBounds {
       if (inside !== this.corners.length) entirelyInside = false;
     }
     this.boxNear = Infinity;
-    this.boxFar = 0;
+    this.boxFar = -Infinity;
     if (entirelyInside) this.includeDepth(this.corners, this.corners.length);
     else for (const face of BOX_FACES) this.includeFace(face);
-    if (this.boxFar <= 0) return;
+    if (!Number.isFinite(this.boxFar) || (perspective && this.boxFar <= 0)) return;
     // When the eye is inside a perspective box, the frustum apex also belongs to the intersection.
-    if (("isPerspectiveCamera" in camera && camera.isPerspectiveCamera) && box.containsPoint(this.eye)) this.boxNear = 0;
+    if (perspective && box.containsPoint(this.eye)) this.boxNear = 0;
     this.near = Math.min(this.near, this.boxNear);
     this.far = Math.max(this.far, this.boxFar);
   }
