@@ -295,19 +295,20 @@ try {
   await page.waitForFunction(() => window.pivotPressResolved);
   let marker = null;
   for (let frame = 0; frame < 12 && !marker; frame++) {
-    marker = await pivotPixels(page, pivotPoint);
+    marker = await pivotPixels(page, pivotPoint, { gpuTarget: true });
   }
   await page.mouse.up();
   assert(marker && marker.width >= 21 && marker.width <= 26 && marker.height >= 21 && marker.offset < 2,
     `the embedded perspective canvas draws a small, centred rotation marker (${JSON.stringify(marker)})`);
   await page.waitForTimeout(650);
-  assert.equal(await pivotPixels(page, pivotPoint), null, "the embedded marker clears after rotation");
+  assert.equal(await pivotPixels(page, pivotPoint, { gpuTarget: true }), null, "the embedded marker clears after rotation");
   console.log("✓ createModelViewer renders the rotation pivot in an embedded canvas");
 
   const clock = await checkInPage("on-demand renderer clock", async () => {
     const { stage } = window.__pkg.viewer;
     const { renderer } = stage;
     // This test is about the SDK clock, not damping from the preceding drag.
+    stage.setGraphicsMode("quality");
     stage.setStandardView("front", false);
     await stage.captureNextFrame();
     let ticks = 0;

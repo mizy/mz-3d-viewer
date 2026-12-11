@@ -13,10 +13,11 @@ export async function chooseDisplayMode(page, style) {
 }
 
 /** Measure the mint pivot glyph in a captured GPU frame, in CSS pixels. */
-export async function pivotPixels(page, { x, y }) {
-  return page.evaluate(async ({ x, y }) => {
+export async function pivotPixels(page, { x, y }, { gpuTarget = false } = {}) {
+  return page.evaluate(async ({ x, y, gpuTarget }) => {
     const stage = window.__mzViewer?.stage ?? window.__pkg.viewer.stage;
     const rect = stage.renderer.domElement.getBoundingClientRect();
+    const { renderer, camera, scene } = stage;
     const image = new Image();
     image.src = await stage.captureNextFrame();
     await image.decode();
@@ -24,9 +25,25 @@ export async function pivotPixels(page, { x, y }) {
     const width = Math.ceil(36 * scaleX), height = Math.ceil(36 * scaleY);
     const left = Math.floor((x - rect.left - 18) * scaleX);
     const top = Math.floor((y - rect.top - 18) * scaleY);
-    const ctx = new OffscreenCanvas(width, height).getContext("2d");
-    ctx.drawImage(image, -left, -top);
-    const { data } = ctx.getImageData(0, 0, width, height);
+    let data;
+    if (gpuTarget) {
+      // SwiftShader's headless compositor can produce an empty PNG after a real draw.
+      // Inspect the same scene and camera at full resolution in an explicit GPU target.
+      const { RenderTarget, SRGBColorSpace } = await import("/node_modules/three/build/three.webgpu.js");
+      const target = new RenderTarget(image.width, image.height);
+      target.texture.colorSpace = SRGBColorSpace;
+      const previous = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(target);
+        try { renderer.render(scene, camera); }
+        finally { renderer.setRenderTarget(previous); }
+        data = await renderer.readRenderTargetPixelsAsync(target, left, top, width, height);
+      } finally { target.dispose(); }
+    } else {
+      const ctx = new OffscreenCanvas(width, height).getContext("2d");
+      ctx.drawImage(image, -left, -top);
+      ({ data } = ctx.getImageData(0, 0, width, height));
+    }
     let minX = width, maxX = -1, minY = height, maxY = -1;
     for (let i = 0; i < width * height; i++) {
       const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
@@ -42,5 +59,5 @@ export async function pivotPixels(page, { x, y }) {
       width: (maxX - minX + 1) / scaleX, height: (maxY - minY + 1) / scaleY,
       offset: Math.hypot(centerX - x, centerY - y)
     };
-  }, { x, y });
+  }, { x, y, gpuTarget });
 }
