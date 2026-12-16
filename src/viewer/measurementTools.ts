@@ -1,10 +1,14 @@
+import {
+  edgeLength,
+  measureCircularEdge,
+  measurePlanes,
+  type CircularMeasure,
+  type PlaneMeasure,
+  type SurfaceAnchor
+} from "../interaction";
+import type { CadPlane, Point3 } from "../data";
+import { readCadEdge, readCadPlane, type SurfaceHit } from "../renderer";
 import { Vector3 } from "three/webgpu";
-import { edgeLength, measureCircularEdge, measurePlanes, type CircularMeasure, type PlaneMeasure } from "../interaction/inspection/featureMeasurement";
-import type { SurfaceAnchor } from "../interaction/inspection/measurement";
-import type { CadPlane } from "../data/arrays/cadFaces";
-import type { Point3 } from "../data/arrays/surface";
-import { readCadEdge, readCadPlane } from "../renderer/geometry/measurementSources";
-import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
 
 export type EdgeReading = { length: number; circle: CircularMeasure | null; markers: SurfaceAnchor[] };
 export type PlaneAnchor = { plane: CadPlane; hit: SurfaceHit; marker: SurfaceAnchor };

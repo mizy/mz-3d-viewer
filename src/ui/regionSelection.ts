@@ -1,8 +1,8 @@
-import { bindRegionSelection } from "../interaction/picking/region";
-import type { Stage } from "../viewer/stage";
+import { bindRegionSelection } from "../interaction";
+import type { Stage } from "../viewer";
 
 /** @entry One gesture selects a window or crossing region without moving the view. */
-export function createRegionSelection(stage: Stage, canvas: HTMLCanvasElement, refresh: () => void, beforePicking: () => void) {
+export function createRegionSelection(stage: Stage, canvas: HTMLCanvasElement, beforePicking: () => void) {
   const notice = document.getElementById("regionNotice")!;
   const rectangle = document.getElementById("regionRectangle")!;
   let modelId: string | null = null;
@@ -22,8 +22,7 @@ export function createRegionSelection(stage: Stage, canvas: HTMLCanvasElement, r
       const id = modelId;
       cancel();
       if (!region || stage.active?.id !== id) return;
-      stage.selectRegion(region);
-      refresh();
+      stage.selection.selectRegion(region);
     }
   });
   function cancel(): void {
@@ -37,7 +36,7 @@ export function createRegionSelection(stage: Stage, canvas: HTMLCanvasElement, r
     if (!stage.active?.root.visible) return;
     beforePicking();
     modelId = stage.active.id;
-    stage.setHoveredSurface(null);
+    stage.selection.hover(null);
     canvas.classList.add("region-pick");
     notice.hidden = false;
     canvas.focus({ preventScroll: true });

@@ -1,5 +1,4 @@
-import type { CadFaceSpan } from "../../data/arrays/cadFaces";
-import type { Point3 } from "../../data/arrays/surface";
+import type { CadFaceSpan, Point3 } from "../../data";
 
 export type CheckMesh = {
   part: number;

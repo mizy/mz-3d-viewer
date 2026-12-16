@@ -1,7 +1,7 @@
+import type { CadBatchBuffers } from "../../data";
 import type { MeshOutline } from "./appearance";
 import { createCadFaceMaterial } from "./materials";
 import * as THREE from "three/webgpu";
-import type { CadBatchBuffers } from "../../data/arrays/surface";
 
 type MemberDraw = {
   surface: THREE.Mesh;

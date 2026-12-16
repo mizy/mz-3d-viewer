@@ -289,6 +289,12 @@ input[type="checkbox"]:checked::after { background: #244736; transform: translat
 .entity-branch[aria-expanded="true"]::before { content: "▾"; }
 .entity-row.muted .entity-branch { opacity: .55; }
 .entity-row .icon-btn { width: 38px; }
+.entity-material { border-top: 1px solid var(--line); margin-top: 8px; }
+.entity-material summary { color: #b8c9cc; font-size: 11px; margin: 0; }
+.entity-material-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; font-size: 11px; line-height: 1.4; }
+.entity-material-list dt { color: var(--muted); }
+.entity-material-list dd { margin: 0; color: #cfe3d9; overflow-wrap: anywhere; }
+.entity-material-note { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .entity-search-row { display: flex; gap: 6px; align-items: center; }
 .entity-search-row input { min-width: 0; flex: 1; }
 .entity-search-row button { flex-shrink: 0; }

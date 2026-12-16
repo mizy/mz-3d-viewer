@@ -1,8 +1,14 @@
-import { cacheStep, cachedStep, type CadBuffers } from "../../data/lifecycle/cadCache";
-import { rememberFileFingerprint } from "../../data/lifecycle/fileFingerprint";
-import type { ModelFormat, SurfaceDataset } from "../../data/catalog/dataset";
+import {
+  cacheStep,
+  cachedStep,
+  type CadBuffers,
+  rememberFileFingerprint,
+  type ModelFormat,
+  type SurfaceDataset,
+  type SurfacePart,
+  type CadBatchBuffers
+} from "../../data";
 import type { ProgressReporter } from "../files/progress";
-import type { SurfacePart, CadBatchBuffers } from "../../data/arrays/surface";
 import { cadAssetUrl } from "./cadAssets";
 
 /** OpenCascade tessellation quality. Coarser settings are what keeps big assemblies usable. */

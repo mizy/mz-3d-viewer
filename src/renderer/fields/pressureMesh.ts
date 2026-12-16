@@ -1,8 +1,7 @@
+import type { SurfacePart } from "../../data";
+import { type PressureDisplay, PRESSURE_COLORS } from "../../postprocessing";
 import * as THREE from "three/webgpu";
 import { attribute, color, mix } from "three/tsl";
-import type { SurfacePart } from "../../data/arrays/surface";
-import type { PressureDisplay } from "../../postprocessing/presentation/pressureDisplay";
-import { PRESSURE_COLORS } from "../../postprocessing/presentation/pressureScale";
 
 /** @entry Interpolate the scalar first, then apply the legend's transfer function per fragment. */
 export function createPressureMesh(part: SurfacePart, display: PressureDisplay): THREE.Mesh {

@@ -1,5 +1,5 @@
+import type { RegionSelection } from "../../data";
 import * as THREE from "three/webgpu";
-import type { RegionSelection } from "../../data/arrays/screenRegion";
 import { isVisible, partBounds, type ViewQuery } from "./partQueries";
 
 export type RegionPart = { mesh: THREE.Mesh; range?: { start: number; count: number } };

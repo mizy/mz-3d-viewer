@@ -113,6 +113,7 @@ function createMarker() {
     map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
   });
   const marker = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  marker.userData["viewportOverlay"] = true;
   marker.visible = false;
   marker.frustumCulled = false;
   marker.renderOrder = 1000;

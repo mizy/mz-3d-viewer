@@ -1,19 +1,15 @@
+import { createFileBundle, loadObj, loadGltf, loadThreeMf, type ParsedModel, type ProgressReporter } from "../loaders";
+import {
+  createDefaultModelMaterial,
+  renderPressureSurface,
+  createCadSceneAdapter,
+  renderStlSurface,
+  type RenderPartsReady,
+  importedSurfaceData
+} from "../renderer";
+import { readStl, readVtp, readCadSurface, type CadQuality, detectFormat } from "../loaders/cpu";
+import type { ModelFormat } from "../data";
 import type * as THREE from "three/webgpu";
-import { createFileBundle } from "../loaders/mesh/companions";
-import { createDefaultModelMaterial } from "../renderer/geometry/materials";
-import { loadObj } from "../loaders/mesh/obj";
-import { readStl } from "../loaders/mesh/stl";
-import { loadGltf } from "../loaders/mesh/gltf";
-import { loadThreeMf } from "../loaders/mesh/three-mf";
-import { renderPressureSurface } from "../renderer/fields/pressureSurface";
-import { createCadSceneAdapter, renderStlSurface, type RenderPartsReady } from "../renderer/geometry/surfaceAdapter";
-import { importedSurfaceData } from "../renderer/geometry/importedSurfaces";
-import { readVtp } from "../loaders/results/vtp";
-import { readCadSurface, type CadQuality } from "../loaders/cad/step";
-import type { ParsedModel } from "../loaders/mesh/types";
-import type { ModelFormat } from "../data/catalog/dataset";
-import type { ProgressReporter } from "../loaders/files/progress";
-import { detectFormat } from "../loaders/files/formats";
 
 export type OpenContext = {
   renderer: THREE.WebGPURenderer;

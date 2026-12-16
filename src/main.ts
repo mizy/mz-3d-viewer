@@ -1,10 +1,9 @@
-import { assetBase } from "./pwa/appEngine/assetBase";
-import { configureCadAssets } from "./loaders/cad/cadAssets";
-import { createApp } from "./ui/app";
-import { createRenderer, WebGPUUnavailableError } from "./renderer/frames/createRenderer";
-import { Stage } from "./viewer/stage";
-import { consumeLaunchQueue } from "./loaders/files/launchQueue";
-import { registerServiceWorker } from "./pwa/appEngine/register";
+import { assetBase, registerServiceWorker } from "./pwa";
+import { configureCadAssets } from "./loaders/cpu";
+import { createApp } from "./ui";
+import { createRenderer, WebGPUUnavailableError } from "./renderer";
+import { Stage } from "./viewer";
+import { consumeLaunchQueue } from "./loaders";
 
 function must<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);

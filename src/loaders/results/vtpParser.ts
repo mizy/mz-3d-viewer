@@ -1,6 +1,5 @@
+import type { PressureField, SurfacePart, SurfaceDataset } from "../../data";
 import { SaxesParser } from "saxes";
-import type { PressureField, SurfacePart } from "../../data/arrays/surface";
-import type { SurfaceDataset } from "../../data/catalog/dataset";
 
 type ArrayRecord = { section: string; name: string; components: number; text: string; unit: string };
 type Piece = { points: number; triangles: number; arrays: ArrayRecord[] };

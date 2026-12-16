@@ -1,5 +1,4 @@
-import { planExplodeLayout, type ExplodeLayout } from "../../data/arrays/explodeLayout";
-import type { Bounds } from "../../data/arrays/surface";
+import { planExplodeLayout, type ExplodeLayout, type Bounds } from "../../data";
 
 export type ExplodeRequest = { parts: Bounds[]; assembly: Bounds };
 export type ExplodeResponse = { ok: true; layout: ExplodeLayout } | { ok: false };

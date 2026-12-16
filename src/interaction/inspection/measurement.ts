@@ -1,4 +1,4 @@
-import type { Point3 } from "../../data/arrays/surface";
+import type { Point3 } from "../../data";
 
 export type SurfaceAnchor = { modelId: string; partIndex: number; localPoint: Point3 };
 

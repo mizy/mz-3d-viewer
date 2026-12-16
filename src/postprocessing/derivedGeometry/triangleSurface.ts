@@ -1,4 +1,4 @@
-import type { SurfacePart } from "../../data/arrays/surface";
+import type { SurfacePart } from "../../data";
 
 /** Build the indexed or per-cell triangle surface used by the pressure presentation. */
 export function prepareTriangleSurface(part: SurfacePart, cell: boolean) {

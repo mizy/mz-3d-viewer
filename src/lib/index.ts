@@ -5,30 +5,29 @@
  * The heavy parts are already inside: OpenCascade runs in a classic worker, and the worker plus its
  * wasm are the three files next to this module (`occt/`). Nothing is uploaded anywhere.
  */
-export { configureCadAssets, type CadAssetOptions } from "../loaders/cad/cadAssets";
-export { WebGPUUnavailableError } from "../renderer/frames/createRenderer";
-
-export { ACCEPTED_EXTENSIONS, detectFormat } from "../loaders/files/formats";
-export { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cad/step";
-export type { LoadProgress, ModelFormat, ParsedModel, ProgressReporter } from "../loaders/mesh/types";
-export type { DisplayStyle, MaterialPreset } from "../renderer/geometry/appearance";
-export type { CameraView, PickMode, SectionCut, StandardView } from "../viewer/stage";
-export type { GraphicsMode } from "../renderer/frames/navigationQuality";
-
+export { configureCadAssets, type CadAssetOptions } from "../loaders/cpu";
+export { WebGPUUnavailableError } from "../renderer";
+export { ACCEPTED_EXTENSIONS, detectFormat } from "../loaders/cpu";
+export { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cpu";
+export type { LoadProgress, ModelFormat, ParsedModel, ProgressReporter } from "../loaders";
+export type { DisplayStyle, MaterialPreset } from "../renderer";
+export type { CameraView, PickMode, SectionCut, StandardView } from "../viewer";
+export type { GraphicsMode } from "../renderer";
+export type { TransparencyMode } from "../renderer";
+export type { ScenePreset } from "../viewer";
 export { parseFiles, parseModel, type ParseOptions } from "./parse";
 export { createModelViewer, type ModelViewer, type ViewerOptions } from "./viewer";
-
 export { readSurfaceData } from "./readSurfaceData";
-export type { SurfaceDataset } from "../data/catalog/dataset";
-export type { AssemblyEntry, SurfacePart, PressureField } from "../data/arrays/surface";
-export { probePressure } from "../postprocessing/fields/pressure";
+export type { SurfaceDataset } from "../data";
+export type { AssemblyEntry, SurfacePart, PressureField } from "../data";
+export { probePressure } from "../postprocessing";
 
 export {
   analyzePrintability,
   DEFAULT_PRINTER as PRINTABILITY_PRINTER,
   DEFAULT_PRINTABILITY_PARAMS,
   PRINTABILITY_MATERIALS
-} from "../viewer/printability";
+} from "../viewer";
 export type {
   PrintabilityBounds,
   PrintabilityEstimate,
@@ -50,6 +49,7 @@ export type {
   PrintabilitySource,
   PrintabilityThickness,
   PrintabilityVec3
-} from "../viewer/printability";
-export { AnimatedDepthBounds } from "../interaction/navigation/animatedDepthBounds";
-export { ViewDepthBounds } from "../interaction/navigation/viewDepthBounds";
+} from "../viewer";
+export { AnimatedDepthBounds } from "../interaction";
+export { ViewDepthBounds } from "../interaction";
+export type { Command, CommandHistory, ModelLoadOptions, ModelLoadTask } from "../viewer";

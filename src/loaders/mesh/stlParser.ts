@@ -1,5 +1,4 @@
-import type { StlDataset } from "../../data/catalog/dataset";
-import type { Bounds } from "../../data/arrays/surface";
+import type { StlDataset, Bounds } from "../../data";
 
 type StlPart = StlDataset["parts"][0];
 type Facets = Pick<StlPart, "position" | "normal" | "groups" | "colors" | "alpha">;

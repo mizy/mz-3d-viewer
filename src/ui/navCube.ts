@@ -1,6 +1,7 @@
+import type { Stage, StandardView } from "../viewer";
 import { Matrix4, Quaternion, Vector3 } from "three/webgpu";
-import type { Stage, StandardView } from "../viewer/stage";
 import { createCubeRegions, CUBE_CORNER, CUBE_HALF } from "./navigation/cubeRegions";
+
 /** Shorter projected arms read as "this axis points at you", so they become a dot instead. */
 const AXIS_MIN_ARM = 6;
 const LABEL_PULLBACK = 10;
@@ -116,7 +117,7 @@ export function createNavCube(stage: Stage, element: HTMLElement): void {
     if (!pointer.moved && Math.hypot(dx, dy) < 5) return;
     element.setPointerCapture(event.pointerId);
     pointer.moved = true;
-    stage.rotateView(dx * 0.012, dy * 0.012);
+    stage.view.rotate(dx * 0.012, dy * 0.012);
     pointer.x = event.clientX;
     pointer.y = event.clientY;
   });
@@ -125,14 +126,14 @@ export function createNavCube(stage: Stage, element: HTMLElement): void {
     if (suppressClick) { suppressClick = false; return; }
     const region = (event.target as HTMLElement).closest<HTMLButtonElement>(".cube-region");
     const direction = region === null ? undefined : directions.get(region);
-    if (direction !== undefined) stage.setViewDirection(direction);
+    if (direction !== undefined) stage.view.pointAt(direction);
     element.focus({ preventScroll: true });
   });
   element.addEventListener("keydown", (event) => {
     const views: Record<string, StandardView> = { "1": "front", "2": "back", "3": "left", "4": "right", "5": "top", "6": "bottom", Home: "iso" };
-    if (views[event.key]) stage.setStandardView(views[event.key]);
+    if (views[event.key]) stage.view.goTo(views[event.key]);
     else if (event.key.startsWith("Arrow")) {
-      stage.rotateView(
+      stage.view.rotate(
         event.key === "ArrowLeft" ? 0.2 : event.key === "ArrowRight" ? -0.2 : 0,
         event.key === "ArrowUp" ? 0.2 : event.key === "ArrowDown" ? -0.2 : 0
       );

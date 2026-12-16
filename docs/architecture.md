@@ -37,7 +37,7 @@
 │   ├── surfaceAdapter.ts、importedSurfaces.ts：CPU 部件与渲染树的适配
 │   ├── cadBatches.ts：流式装配批次移交
 │   ├── cadLayerDepth.ts：为共面饰件统一表面、边线和拾取的深度顺序
-│   ├── appearance.ts、materials.ts、environment.ts、inspectionLighting.ts：材质与光照
+│   ├── appearance.ts、materials.ts、environment.ts、inspectionLighting.ts、bakedBackdrop.ts：材质、环境反射与预制背景光照
 │   ├── buildEdges.ts、cadEdges.ts、edges.worker.ts、protocol.ts：CAD 面边界提取与共享
 │   ├── explode.ts、explode.worker.ts、edgeHighlight.ts：部件变换、装配分离与边线高亮
 │   ├── geometryCheck.worker.ts、meshHealth.ts、partGap.ts：网格体检、同色连通面组和装配间隙
@@ -54,7 +54,7 @@
 └── 帧与 GPU 资源  frames/
     ├── createRenderer.ts、dispose.ts：设备初始化与资源释放
     ├── frameLoop.ts、frameScheduler.ts：按需更新、合并帧请求和截图
-    └── viewportRenderer.ts、navigationQuality.ts、pivotGizmo.ts：绘制提交、运动画质与旋转中心标记
+    └── viewportRenderer.ts、weightedTransparency.ts、inspectionOutline.ts、navigationQuality.ts、pivotGizmo.ts：透明合成、检查描边、运动画质与旋转中心标记
 
 交互  interaction/
 ├── 视图操作  navigation/
@@ -93,12 +93,26 @@
 ## 运行时边界
 
 - **应用装配**。浏览器从 `main.ts` 启动，SDK 从 `lib/` 导出，DOM 控件放在 `ui/`。它们通过 `viewer/` 协调六个业务模块。`Stage` 保留 SDK 的场景接口，导航状态归 `CameraNavigation`，帧调度与截图归 `FrameLoop`。
-- **导入与数据**。`viewer/parseOne.ts` 连接解码器和渲染适配器。`viewer/importFile.ts` 逐批向场景发布部件，失败或取消时回滚。部署在 `public/wasm/occt/` 的经典 Worker 和 Wasm 是 CAD 转换的运行资源，由应用与 SDK 通过相同的资源 URL 契约加载。
+- **预制场景**。`viewer/scenePreset.ts` 管理背景色、摄影棚环境、直接光以及独立于模型树的地面。两个展示场景使用程序预计算的地面光照纹理，通过第二套 UV 和 `lightMap` 采样。
+- **导入与数据**。`viewer/parseOne.ts` 连接解码器和渲染适配器。`viewer/modelLoader.ts` 逐批向场景发布部件，失败或取消时回滚。部署在 `public/wasm/occt/` 的经典 Worker 和 Wasm 是 CAD 转换的运行资源，由应用与 SDK 通过相同的资源 URL 契约加载。
 - **渲染与交互**。GPU ID 绘制和单像素回读属于渲染。点击、悬停、测量与探针通过端口消费命中。渲染和交互之间没有直接导入；视图操作内部可以使用 Three 相机和控制器。
 - **后处理**。VTP Worker 调用后处理模块生成展示数据。渲染器消费缓冲，探针按部件、三角形和局部坐标查询原始场值。CPU 数据管理和后处理独立于 Three。
 - **范围**。大 STEP 依次查询标签页内存和有大小上限的 OPFS 缓存，应用与引擎使用版本化 Cache Storage，偏好使用 localStorage。体网格切面、等值面、流线与仿真时间序列缓存是后续能力。
 
-`pnpm verify:architecture` 检查上述三级布局、静态依赖和 Worker 入口。`pnpm verify:package` 验证没有 Three 导入映射和 WebGPU 时的 CPU 数据入口（含 STL）。实际模型验收见 [README](../README.md#large-step-files)。
+### 模块边界和通信
+
+- 跨域调用从域根的 `index.ts` 按名称导入。入口只显式转出本域的实现。域内直接引用本地文件，避免经入口绕回。加载器另有 `loaders/cpu.ts` 供纯数据路径使用，SDK 保持主入口和 `./data` 两个公开入口。
+- `scripts/architecture-rules.mjs` 中的 `dependencies` 声明允许的依赖方向。六个业务域均不能反向导入场景、界面或 SDK。渲染适配器可从加载器导入 `ParsedModel` 类型。Worker 由实现域提供创建函数，调用者负责取消和终止。
+- 有返回值或需要等待的命令直接调用类型化接口。局部状态变化通过注入的回调通知。绘制完成后由 Stage 内部调用 `events.fire("render")`。观察者通过 `stage.on("render", listener)` 监听，使用相同函数引用调用 `stage.off("render", listener)` 退订。重复注册自动去重，派发期间的增删从下次派发生效，Stage 销毁时立即停止并清空订阅。单个监听器抛错会报告并继续通知其余监听器。SDK 的 `onRender` 保留独立位置。检查器拦截直接的全局事件派发、`CustomEvent` 和 `BroadcastChannel` 构造，原生控件输入事件可继续使用。
+- `viewer/modelHandle.ts` 负责模型初始化和几何统计，`modelEdges.ts` 管理边线构建与高亮，`explodeController.ts` 管理规划任务和动画。`ui/fileOpening.ts` 管理打开与取消，`modelPanel.ts` 和 `graphicsSettings.ts` 分别负责模型面板和图形设置。
+- Stage 持有场景状态，界面订阅 `modelsChanged`、`activeModelChanged`、`selectionChanged`、`visibilityChanged`、`materialChanged` 和 `sectionsChanged`，从当前状态刷新面板。悬停与选择分开处理。新增观察者只需订阅对应实例，保留回调引用以便退订。
+- `stage.models.load(files)` 返回独立任务，提供 `on/off`、`result` 和 `cancel()`。`companions` 用于同一个 OBJ 或 glTF 主文件引用的材质、二进制和纹理。界面只取消自己启动的任务。模型交给场景前由加载器回收，发布后由 Stage 负责，失败或取消时移除未完成的预览。SDK 的 `ResourceScope` 按注册逆序断开观察器并释放 Stage。
+- 一次性 Worker 使用 `loaders/cpu.ts` 导出的任务工具。转移后由接收方持有缓冲区，成功、失败或取消均终止 Worker，忽略迟到的结果。流式 CAD 与复用池保留各自的协议和生命周期。
+- `stage.parts.hide(0)` 等分组编辑由 `StageCommands` 记录模型 ID 和恢复数据。剖切复合操作与连续拖动各合并为一步。撤销和重做使用底层方法，防止重复入栈。历史最多保留 100 步，新编辑清空重做记录，移除模型时清除关联命令。
+- `models`、`parts`、`materials`、`sections`、`view` 和 `selection` 是界面的规范入口。平铺 Stage 方法只保留给旧调用方，架构检查阻止 `ui/` 新代码继续调用这些方法。
+- 文件预算按非空行计算，默认 500 行。两个存量装配文件按本次拆分后的规模封顶，`viewer/stage.ts` 845 行，`ui/app.ts` 633 行。后续拆分时同步降低上限。行数用于提示职责增长，代码审查仍需判断职责是否单一。
+
+`pnpm typecheck` 已包含 `pnpm verify:architecture` 对应的检查，覆盖整个 `src/` 下的静态导入、类型导入、再导出、动态导入及 Worker 路径。`pnpm test` 用 `tests/unit/architecture.test.mjs` 的合法和违规样例验证规则，包括界面只能使用分组 Stage 入口。`pnpm verify:package` 验证没有 Three 导入映射和 WebGPU 时的 CPU 数据入口（含 STL），以及单文件加 `companions` 的 glTF 加载。实际模型验收见 [README](../README.md#large-step-files)。
 
 ## Web platform support
 

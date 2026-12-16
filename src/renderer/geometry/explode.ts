@@ -1,5 +1,5 @@
+import type { Bounds, Point3 } from "../../data";
 import * as THREE from "three/webgpu";
-import type { Bounds, Point3 } from "../../data/arrays/surface";
 
 /** Original transforms belong to each imported model, never to the UI slider. */
 export type ExplodePart = {

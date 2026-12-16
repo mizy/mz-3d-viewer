@@ -1,6 +1,6 @@
+import type { PressureSurface } from "../../postprocessing";
+import type { ParsedModel } from "../../loaders";
 import { Group } from "three/webgpu";
-import type { PressureSurface } from "../../postprocessing/presentation/pressureDisplay";
-import type { ParsedModel } from "../../loaders/mesh/types";
 import { createPressureMesh } from "./pressureMesh";
 import { disposeObject } from "../frames/dispose";
 

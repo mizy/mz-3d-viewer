@@ -1,5 +1,5 @@
+import type { CadBatchBuffers } from "../../data";
 import type { Object3D } from "three/webgpu";
-import type { CadBatchBuffers } from "../../data/arrays/surface";
 
 const batchesByRoot = new WeakMap<Object3D, readonly CadBatchBuffers[]>();
 

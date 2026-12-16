@@ -1,10 +1,11 @@
+import type { CadBatchBuffers } from "../../data";
 import { createInspectionOutline } from "./inspectionOutline";
 import * as THREE from "three/webgpu";
-import type { CadBatchBuffers } from "../../data/arrays/surface";
 import type { DisplayStyle, MeshOutline, ModelAppearance } from "../geometry/appearance";
 import { CadSurfaceBatches } from "../geometry/cadSurfaceBatches";
 import type { PackedCadEdges } from "../geometry/buildEdges";
 import { CadEdgeBatch } from "../geometry/cadEdgeBatch";
+import { shouldUseWeightedTransparency, supportsWeightedTransparency, type TransparencyMode } from "./weightedTransparency";
 
 type RenderModel = { root: THREE.Object3D; explode: number; format: string; appearance: ModelAppearance };
 type FrameInput = { scene: THREE.Scene; camera: THREE.Camera; models: readonly RenderModel[];
@@ -14,9 +15,15 @@ type FrameInput = { scene: THREE.Scene; camera: THREE.Camera; models: readonly R
 export class ViewportRenderer {
   private readonly targets = new Map<THREE.Object3D, MeshOutline>();
   private outline?: ReturnType<typeof createInspectionOutline>;
+  private weighted?: ReturnType<typeof createInspectionOutline>;
+  transparencyMode: TransparencyMode = "weighted";
+  activeTransparency: TransparencyMode = "sorted";
+  private readonly canWeight: boolean;
   private readonly edgeBatches = new Map<RenderModel, CadEdgeBatch>();
   readonly batches = new Map<RenderModel, CadSurfaceBatches>();
-  constructor(private readonly gpu: THREE.WebGPURenderer, private readonly container: THREE.Object3D) {}
+  constructor(private readonly gpu: THREE.WebGPURenderer, private readonly container: THREE.Object3D) {
+    this.canWeight = supportsWeightedTransparency(gpu);
+  }
 
   attach(model: RenderModel, meshes: readonly THREE.Mesh[], buffers: readonly CadBatchBuffers[]): void {
     const existing = this.batches.get(model);
@@ -43,6 +50,12 @@ export class ViewportRenderer {
   dispose(): void {
     this.outline?.dispose();
     this.outline = undefined;
+    this.releaseWeighted();
+  }
+
+  private releaseWeighted(): void {
+    this.weighted?.dispose();
+    this.weighted = undefined;
   }
 
   /** @entry Draw and return this frame's work, excluding offscreen pick passes. */
@@ -57,7 +70,7 @@ export class ViewportRenderer {
       if (models.some(model => model.format === "vtp" && model.root.visible && model.appearance.preset === "original")) {
         this.gpu.toneMapping = THREE.NoToneMapping;
       }
-      if (!models.length && this.outline) this.dispose();
+      if (!models.length && (this.outline || this.weighted)) this.dispose();
       for (const model of models) {
         if (!model.root.visible) continue;
         for (const [mesh, marks] of model.appearance.outlines) {
@@ -74,12 +87,18 @@ export class ViewportRenderer {
       if (style === "edges") {
         for (const [model, batch] of this.edgeBatches) if (model.explode === 0) batch.begin();
       }
-      if (this.targets.size) {
+      const useWeighted = this.canWeight && this.transparencyMode === "weighted" && shouldUseWeightedTransparency(scene, camera);
+      this.activeTransparency = useWeighted ? "weighted" : "sorted";
+      if (useWeighted) {
+        this.weighted ??= createInspectionOutline(this.gpu, scene, camera, true);
+        this.weighted.draw(camera, this.targets);
+      } else if (this.targets.size) {
         this.outline ??= createInspectionOutline(this.gpu, scene, camera);
         this.outline.draw(camera, this.targets);
       } else {
         this.gpu.render(scene, camera);
       }
+      if (this.transparencyMode === "sorted") this.releaseWeighted();
     } finally {
       for (const batch of this.edgeBatches.values()) batch.end();
       this.targets.clear();

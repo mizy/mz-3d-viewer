@@ -1,5 +1,5 @@
+import type { StlDataset } from "../../data";
 import { decodeStl } from "./stlParser";
-import type { StlDataset } from "../../data/catalog/dataset";
 
 export type StlResult = { ok: true; data: StlDataset } | { ok: false; error: string };
 

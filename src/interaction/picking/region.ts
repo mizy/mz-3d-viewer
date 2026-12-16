@@ -1,4 +1,5 @@
-import type { RegionSelection } from "../../data/arrays/screenRegion";
+import type { RegionSelection } from "../../data";
+
 export type RegionSelectionMode = "replace" | "add" | "invert";
 
 export type RegionGesture = RegionSelection & { mode: RegionSelectionMode };

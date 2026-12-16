@@ -1,9 +1,6 @@
+import { pressureDescriptor, type SurfaceDataset, type Point3 } from "../data";
+import { PRESSURE_COLORS, probePressure } from "../postprocessing";
 import type { PressureCaption } from "./pressureCapture";
-import { pressureDescriptor } from "../data/catalog/fields";
-import type { SurfaceDataset } from "../data/catalog/dataset";
-import type { Point3 } from "../data/arrays/surface";
-import { PRESSURE_COLORS } from "../postprocessing/presentation/pressureScale";
-import { probePressure } from "../postprocessing/fields/pressure";
 
 /** @entry Present the data range and probe results for the active surface dataset. */
 export function createPressureLegend(activeModel: () => { id: string; data: SurfaceDataset } | null) {

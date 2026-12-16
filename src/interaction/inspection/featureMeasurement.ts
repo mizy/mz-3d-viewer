@@ -1,5 +1,4 @@
-import type { CadEdgeSegment, CadPlane } from "../../data/arrays/cadFaces";
-import type { Point3 } from "../../data/arrays/surface";
+import type { CadEdgeSegment, CadPlane, Point3 } from "../../data";
 
 export type CircularMeasure = Readonly<{ center: Point3; normal: Point3; radius: number; span: number; residual: number }>;
 export type PlaneMeasure = { kind: "normalDistance"; length: number; projected: Point3 } | { kind: "planeAngle"; degrees: number };

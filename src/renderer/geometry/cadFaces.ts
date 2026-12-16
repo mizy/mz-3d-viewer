@@ -1,6 +1,6 @@
+import { type SurfacePart, faceSpans, findFace, type CadFaceSpan } from "../../data";
 import type { BufferGeometry } from "three/webgpu";
-import type { SurfacePart } from "../../data/arrays/surface";
-import { faceSpans, findFace, type CadFaceSpan } from "../../data/arrays/cadFaces";
+
 const cpuPart = new WeakMap<BufferGeometry, SurfacePart>();
 const closedOutward = new WeakSet<BufferGeometry>();
 

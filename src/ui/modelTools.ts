@@ -1,6 +1,6 @@
-import type { Stage } from "../viewer/stage";
-import { pressureDescriptor } from "../data/catalog/fields";
-import { probePressure } from "../postprocessing/fields/pressure";
+import type { Stage } from "../viewer";
+import { pressureDescriptor } from "../data";
+import { probePressure } from "../postprocessing";
 
 type Input = Record<string, unknown>;
 type Tool = {

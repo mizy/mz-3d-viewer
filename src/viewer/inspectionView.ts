@@ -1,5 +1,5 @@
+import type { InspectionView } from "../data";
 import * as THREE from "three/webgpu";
-import type { InspectionView } from "../data/catalog/inspectionView";
 import type { Stage } from "./stage";
 
 /** @entry Serialize the active model and camera as portable, validated view settings. */

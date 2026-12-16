@@ -36,7 +36,7 @@ const LIGHTS: Light[] = [
  * them linear and unbounded while staying filterable everywhere, and because the ambient stays dark
  * the scene keeps its dark studio look instead of washing out.
  */
-export function createStudioEnvironment(): THREE.DataTexture {
+export function createStudioEnvironment(ambient = 1, panels = 1): THREE.DataTexture {
   const width = 256;
   const height = 128;
   const data = new Uint16Array(width * height * 4);
@@ -48,9 +48,9 @@ export function createStudioEnvironment(): THREE.DataTexture {
     for (let x = 0; x < width; x += 1) {
       const u = (x + 0.5) / width;
       // Cool ambient above, a touch warmer below, so reflections have a readable horizon.
-      let r = 0.02 + sky * 0.16 + floor * 0.03;
-      let g = 0.025 + sky * 0.18 + floor * 0.03;
-      let b = 0.035 + sky * 0.22 + floor * 0.03;
+      let r = (0.02 + sky * 0.16 + floor * 0.03) * ambient;
+      let g = (0.025 + sky * 0.18 + floor * 0.03) * ambient;
+      let b = (0.035 + sky * 0.22 + floor * 0.03) * ambient;
 
       for (const light of LIGHTS) {
         // Distance measured from the box surface, wrapped horizontally so lights do not tear at the seam.
@@ -61,7 +61,7 @@ export function createStudioEnvironment(): THREE.DataTexture {
         if (distance >= 1) {
           continue;
         }
-        const falloff = (1 - distance) ** 2 * light.strength;
+        const falloff = (1 - distance) ** 2 * light.strength * panels;
         r += falloff;
         g += falloff * 0.98;
         b += falloff * 0.94;

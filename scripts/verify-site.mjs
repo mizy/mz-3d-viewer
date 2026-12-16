@@ -284,6 +284,28 @@ check("STEP 打开即显示源颜色", await page.getAttribute('[data-material="
     mesh.material.color.getHexString() === "a0a0a0")));
 await page.click('[data-material="blue"]');
 check("一键切换哑光蓝预设", (await signature()).blueBias > stepFrame.blueBias + 2);
+await page.keyboard.press("ControlOrMeta+z");
+check("撤销材质并同步面板", await page.getAttribute('[data-material="original"]', "aria-pressed") === "true");
+await page.keyboard.press("ControlOrMeta+Shift+z");
+check("重做材质并同步面板", await page.getAttribute('[data-material="blue"]', "aria-pressed") === "true");
+const materialDetails = page.locator("#entityMaterialDetails");
+check("选中部件的 PBR 详情默认折叠", await materialDetails.count() === 1 &&
+  await materialDetails.getAttribute("open") === null);
+await page.keyboard.press("Escape");
+await openTool(page, "#entitiesBtn");
+await page.locator(".entity-name").first().click();
+check("选中部件后显示只读 PBR 详情", await materialDetails.isVisible() &&
+  await materialDetails.locator("dt").allTextContents().then(labels =>
+    ["材质类型", "基础色", "金属度", "粗糙度"].every(label => labels.includes(label))) &&
+  (await materialDetails.locator("dd").nth(1).textContent()) === "#a0a0a0");
+await materialDetails.locator("summary").click();
+check("PBR 详情可以展开读取原始参数", await materialDetails.getAttribute("open") !== null &&
+  await materialDetails.locator("dt").filter({ hasText: "粗糙度" }).count() === 1);
+await openTool(page, "#materialBtn");
+await page.click('[data-material="blue"]');
+check("材质预设下 PBR 详情注明读取原始参数",
+  (await page.locator("#entityMaterialNote").textContent()).includes("原始 PBR 参数") &&
+  (await page.locator("#entityMaterialNote").textContent()).includes("实际显示以 WebGPU 渲染为准"));
 await page.click('[data-material="original"]');
 await page.keyboard.press("Escape");
 check("切回源颜色后 STEP 画面一致", diffRatio(await signature(), stepFrame) < 0.01);
@@ -453,6 +475,13 @@ await page.waitForTimeout(500);
 const sectionOff = await signature();
 check("关掉剖面后模型完整回来", diffRatio(sectionOff, sectionBaseline) > 0.05 && diffRatio(sectionOff, sectionHundred) < 0.05,
   `与完整态差异 ${(diffRatio(sectionOff, sectionHundred) * 100).toFixed(2)}%`);
+await page.evaluate(() => window.__mzViewer.stage.section.set([{ axis: "y", ratio: 0.2, reversed: true }]));
+await page.waitForFunction(() => document.querySelector("#sectionOffsetY")?.value === "20" &&
+  document.querySelector("#sectionToggle")?.checked === true);
+check("外部剖切 API 会同步面板", await page.evaluate(() =>
+  document.querySelector("#sectionOffsetY")?.value === "20" &&
+  document.querySelector("#sectionToggle")?.checked === true));
+await page.evaluate(() => window.__mzViewer.stage.section.clear());
 
 await page.click("#sidebarClose");
 await page.click("#isoBtn");

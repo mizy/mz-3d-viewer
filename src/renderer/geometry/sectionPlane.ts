@@ -1,5 +1,5 @@
+import type { FaceSection } from "../../data";
 import * as THREE from "three/webgpu";
-import type { FaceSection } from "../../data/catalog/inspectionView";
 import { cadFaceSpans } from "./cadFaces";
 import type { SurfaceHit } from "./surfaceHit";
 

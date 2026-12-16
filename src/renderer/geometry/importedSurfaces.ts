@@ -1,7 +1,6 @@
+import type { SurfaceDataset, AssemblyEntry, SurfacePart } from "../../data";
+import type { ParsedModel } from "../../loaders";
 import * as THREE from "three/webgpu";
-import type { SurfaceDataset } from "../../data/catalog/dataset";
-import type { AssemblyEntry, SurfacePart } from "../../data/arrays/surface";
-import type { ParsedModel } from "../../loaders/mesh/types";
 import { partMeshes } from "./explode";
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;

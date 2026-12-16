@@ -1,5 +1,5 @@
+import type { StandardView, ViewDirection } from "../../viewer";
 import { Matrix4, Vector3 } from "three/webgpu";
-import type { StandardView, ViewDirection } from "../../viewer/stage";
 
 export const CUBE_HALF = 28;
 const BEVEL = 8;

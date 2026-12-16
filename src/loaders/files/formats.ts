@@ -1,4 +1,4 @@
-import type { ModelFormat } from "../../data/catalog/dataset";
+import type { ModelFormat } from "../../data";
 
 const EXTENSION_TO_FORMAT: Record<string, ModelFormat> = {
   vtp: "vtp",

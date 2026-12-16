@@ -1,6 +1,5 @@
-import type { SurfaceDataset } from "../../data/catalog/dataset";
+import type { SurfaceDataset, SurfacePart } from "../../data";
 import { prepareTriangleSurface } from "../derivedGeometry/triangleSurface";
-import type { SurfacePart } from "../../data/arrays/surface";
 import { pressureFraction } from "./pressureScale";
 
 export type PressureSurface = { data: SurfaceDataset; display: PressureDisplay[] };

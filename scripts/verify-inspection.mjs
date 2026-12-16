@@ -270,8 +270,9 @@ try {
     const { stage } = window.__mzViewer;
     const model = stage.active;
     return model.selectedEdge?.count === 1 && model.selectedFace === null &&
-      stage.selectedEdges.get(model.id)?.line?.visible === true &&
-      stage.hoveredEdge.line === null && !Array.isArray(model.parts[0].mesh.material);
+      window.__mzViewer.edgeOverlay(model.id).selectedVisible &&
+      !window.__mzViewer.edgeOverlay(model.id).hoveredVisible &&
+      !Array.isArray(model.parts[0].mesh.material);
   }, "edge selection retains the line overlay without highlighting either face");
   await page.mouse.click(360, 125);
   await expectSoon(page, () => window.__mzViewer.stage.active.selectedEdge === null,

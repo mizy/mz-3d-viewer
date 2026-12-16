@@ -1,5 +1,5 @@
+import type { CadFaceSpan } from "../../data";
 import * as THREE from "three/webgpu";
-import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 import { cadFaceAt } from "./cadFaces";
 import type { EdgeHit } from "./buildEdges";
 import type { PickSample } from "./pickPass";
@@ -69,7 +69,6 @@ function snapVertex(
   }
   return best;
 }
-
 
 /** Intersect the pixel's view-space line with the sampled view Z for either camera projection. */
 function unprojectDepth({ ndcX, ndcY, viewZ }: PickSample, camera: THREE.Camera): THREE.Vector3 {

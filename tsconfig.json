@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "stories", ".storybook", "vite.config.ts"]
+  "include": ["src", "tests/types", "stories", ".storybook", "vite.config.ts"]
 }

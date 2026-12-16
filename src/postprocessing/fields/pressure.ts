@@ -1,4 +1,4 @@
-import type { Point3, SurfacePart } from "../../data/arrays/surface";
+import type { Point3, SurfacePart } from "../../data";
 
 /** @entry Sample a source triangle. Validate off-surface coordinates for external queries; GPU picks already supply a hit. */
 export function probePressure(part: SurfacePart, triangle: number, point: Point3, requireOnSurface = false): number | null {

@@ -1,8 +1,19 @@
+import { readPreference, storePreference, describeWarmState, type CadEngineWarmState } from "../pwa";
+import {
+  type Stage,
+  type DisplayStyle,
+  type MeasurementUnit,
+  type ControllerKind,
+  type Projection,
+  createDemo,
+  DEFAULT_EDGE_WIDTH
+} from "../viewer";
+import { CONTROLLER_LABEL, isControllerKind } from "../interaction";
+import type { MaterialPreset } from "../renderer";
+import { ACCEPTED_EXTENSIONS, CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cpu";
+import { describeError } from "../loaders";
 import { capturePressureFrame } from "./pressureCapture";
 import { registerModelTools } from "./modelTools";
-import { readPreference, storePreference } from "../pwa/preferences/viewPreferences";
-import type { Stage, DisplayStyle, MeasurementUnit, ControllerKind, Projection } from "../viewer/stage";
-import { CONTROLLER_LABEL, isControllerKind } from "../interaction/navigation/controller";
 import { createEntities } from "./entities";
 import { createPressureLegend } from "./pressureLegend";
 import pressureDemo from "../../samples/pressure/plate.vtp?raw";
@@ -11,50 +22,21 @@ import { createPrintability } from "./printability";
 import { createContextMenu } from "./contextMenu";
 import { bindDisplayMenu } from "./displayMenu";
 import { createNavCube } from "./navCube";
+import { bindScenePresentation } from "./scenePresentation";
 import { createRegionSelection } from "./regionSelection";
 import { createSections } from "./sections";
 import { createGeometryChecks } from "./geometryChecks";
 import { createCameraBookmarks } from "./cameraBookmarks";
-import { createDemo } from "../viewer/demo";
-import { convertLength, DEFAULT_EDGE_WIDTH } from "../viewer/stage";
-import type { MaterialPreset } from "../renderer/geometry/appearance";
-import { importFile } from "../viewer/importFile";
-import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/files/formats";
-import { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cad/step";
-import { describeError } from "../loaders/mesh/gltf";
-import { isGraphicsMode, type GraphicsMode } from "../renderer/frames/navigationQuality";
+import { bindHistory, sliderGesture } from "./history";
+import { el } from "./element";
+import { bindGraphicsSettings } from "./graphicsSettings";
+import { createFileOpening } from "./fileOpening";
+import { createModelPanel } from "./modelPanel";
 import type { ViewerTestHooks } from "./testHooks";
-import { describeWarmState, type CadEngineWarmState } from "../pwa/appEngine/cadEngineWarm";
 
 type ToastKind = "info" | "warn" | "error";
 
 const UNIT_LABEL: Record<MeasurementUnit, string> = { mm: "mm", cm: "cm", m: "m", in: "in" };
-const GRAPHICS_HINT: Record<GraphicsMode, string> = {
-  auto: "场景负载较高时简化导航画面，停稳后恢复细节。",
-  quality: "旋转、平移、缩放时也保持完整分辨率和边线。",
-  performance: "导航时降低分辨率，保留 CAD 边线，停稳后恢复完整分辨率。"
-};
-
-/** Looks up a required element by id; the caller asserts its concrete type (SVG elements included). */
-function el<T extends Element>(id: string): T {
-  const node = document.getElementById(id);
-  if (node === null) {
-    throw new Error(`缺少必需的界面元素 #${id}`);
-  }
-  return node as unknown as T;
-}
-
-const FORMAT_TITLES: Record<string, string> = {
-  vtp: "VTK PolyData",
-  stl: "STL",
-  obj: "OBJ",
-  gltf: "glTF",
-  "3mf": "3MF",
-  step: "STEP",
-  iges: "IGES",
-  brep: "BREP"
-};
-
 export type AppHandle = {
   /** Called by the PWA layer as the OpenCascade engine download progresses. */
   setCadEngineState: (state: CadEngineWarmState) => void;
@@ -75,10 +57,10 @@ export function createApp(stage: Stage): AppHandle {
   const explodeBtn = el<HTMLButtonElement>("explodeBtn");
   const explodeStatus = el<HTMLElement>("explodeStatus");
   const pickMode = el<HTMLSelectElement>("pickMode");
-  pickMode.value = stage.pickMode;
+  pickMode.value = stage.selection.mode;
   pickMode.addEventListener("change", () => {
-    stage.setPickMode(pickMode.value === "body" ? "body" : "face");
-    renderModelList();
+    stage.selection.setMode(pickMode.value === "body" ? "body" : "face");
+    schedulePanelRefresh();
   });
   const syncDisplayMenu = bindDisplayMenu(el<HTMLButtonElement>("displayBtn"), el<HTMLElement>("displayMenu"),
     style => { if (style !== stage.style) void applyStyle(style); });
@@ -100,7 +82,6 @@ export function createApp(stage: Stage): AppHandle {
   const cadEngineStateEl = el<HTMLDivElement>("cadEngineState");
   const toastEl = el<HTMLDivElement>("toast");
   const gridToggle = el<HTMLInputElement>("gridToggle");
-  const environmentToggle = el<HTMLInputElement>("environmentToggle");
   const sectionToggle = el<HTMLInputElement>("sectionToggle");
   const fitAllBtn = el<HTMLButtonElement>("fitAllBtn");
   const unitSelect = el<HTMLSelectElement>("unitSelect");
@@ -118,7 +99,7 @@ export function createApp(stage: Stage): AppHandle {
   let unit: MeasurementUnit = "mm";
   const sections = createSections({ stage, canvas, showSettings: setSidebarOpen,
     beforePicking: () => region.cancel(), readUnit: () => unit });
-  const geometryChecks = createGeometryChecks(stage, () => unit, renderModelList);
+  const geometryChecks = createGeometryChecks(stage, () => unit);
   const bookmarks = createCameraBookmarks(stage, () => {
     syncCameraControls();
     sections.sync();
@@ -139,63 +120,43 @@ export function createApp(stage: Stage): AppHandle {
     return caption ? capturePressureFrame(frame, caption, canvas.clientWidth) : frame;
   }
   void registerModelTools(stage);
-  const region = createRegionSelection(stage, canvas, renderModelList, sections.cancelPick);
-  const inspection = createInspection({ stage, canvas, pressure, section: sections, suppressHover: region.active, readUnit: () => unit, onSelect: () => {
-    renderModelList();
-    renderStats();
-  } });
+  const region = createRegionSelection(stage, canvas, sections.cancelPick);
+  const inspection = createInspection({ stage, canvas, pressure, section: sections, suppressHover: region.active, readUnit: () => unit });
+  stage.on("render", () => explodeStatus.toggleAttribute("hidden", !stage.explodePlanning));
+  stage.on("render", inspection.render);
+  stage.on("render", sections.updateStatus);
+  stage.on("render", geometryChecks.renderReading);
   const renderGraphicsStats = bindGraphicsSettings(stage, sidebar);
-  stage.onRender = () => {
-    explodeStatus.toggleAttribute("hidden", !stage.explodePlanning);
-    inspection.render();
-    sections.updateStatus();
-    geometryChecks.renderReading();
-    renderGraphicsStats();
-  };
+  stage.on("render", renderGraphicsStats);
 
   const contextMenu = createContextMenu(stage, canvas, {
-    activateModel: id => { stage.setActive(id); renderModelList(); renderStats(); },
-    fitAll: () => stage.fitToScene(),
-    selectPart: index => { stage.selectPart(index); renderModelList(); },
+    activateModel: id => stage.models.activate(id),
+    fitAll: () => stage.view.fitScene(),
+    selectPart: index => stage.parts.select(index),
     startRegion: region.start,
-    fitPart: (index) => stage.fitToPart(index),
-    hidePart: (index) => {
-      stage.setPartVisible(index, false);
-      renderModelList();
-    },
-    isolatePart: (index) => {
-      stage.isolatePart(index);
-      renderModelList();
-    },
-    hideSelection: () => { stage.hideSelectedParts(); renderModelList(); },
-    isolateSelection: () => { stage.isolateSelectedParts(); renderModelList(); },
-    ghostSelection: () => { stage.toggleSelectedGhost(); renderModelList(); },
-    hideModel: (modelId) => {
-      stage.setVisible(modelId, false);
-      renderModelList();
-    },
-    showAll: () => {
-      stage.showAllModels();
-      renderModelList();
-    },
+    fitPart: (index) => stage.parts.fit(index),
+    hidePart: (index) => stage.parts.hide(index),
+    isolatePart: (index) => stage.parts.isolate(index),
+    hideSelection: () => stage.parts.hideSelected(),
+    isolateSelection: () => stage.parts.isolateSelected(),
+    ghostSelection: () => stage.parts.ghostSelected(),
+    hideModel: (modelId) => stage.models.setVisible(modelId, false),
+    showAll: () => stage.parts.showAll(),
     resetView: () => {
-      stage.setStandardView("iso", false);
-      stage.fitToScene();
+      stage.view.goTo("iso", false);
+      stage.view.fitScene();
     },
     setStyle: (style) => { void applyStyle(style); }
   });
-  const renderEntities = createEntities(stage, contextMenu.present, renderModelList, region.start);
+  const renderEntities = createEntities(stage, contextMenu.present, region.start);
   let cadQuality: CadQuality = "standard";
-  let busy = false;
   let styleRequest = 0;
-  let cancelController: AbortController | null = null;
   let toastTimer: number | null = null;
   let cadEngineState: CadEngineWarmState = { status: "idle", cachedBytes: 0, totalBytes: 0, detail: "" };
 
   const build = document.querySelector<HTMLMetaElement>('meta[name="x-build"]')?.content ?? "dev";
   buildStamp.textContent = `build ${build}`;
-  backendBadge.textContent = "WebGPU";
-  backendBadge.classList.add("badge-ok");
+  backendBadge.textContent = "WebGPU"; backendBadge.classList.add("badge-ok");
 
   // ------------------------------------------------------------------ toasts & progress
 
@@ -241,12 +202,49 @@ export function createApp(stage: Stage): AppHandle {
 
   // ------------------------------------------------------------------ model list & stats
 
+  const opening = createFileOpening({
+    stage, toast, setStatus, showProgress, hideProgress,
+    quality: () => cadQuality,
+    streaming: value => progressWrap.classList.toggle("streaming", value),
+    syncCamera: syncCameraControls,
+    bindFile: bookmarks.bindFile,
+    opened: () => setSidebarOpen(false),
+    onEdgeProgress: reportEdgeProgress
+  });
+  const { openFiles } = opening;
+  const panel = createModelPanel({
+    stage, modelList, statsBox, sourceUnitSelect, shotBtn, setStatus,
+    cancel: opening.cancel
+  });
+
+  /** Stage events can arrive in bursts; one microtask keeps the panels on the latest state. */
+  let panelRefreshQueued = false;
+  function schedulePanelRefresh(): void {
+    if (panelRefreshQueued) return;
+    panelRefreshQueued = true;
+    queueMicrotask(() => {
+      panelRefreshQueued = false;
+      renderModelList();
+      renderStats();
+    });
+  }
+
+  stage.on("modelsChanged", schedulePanelRefresh);
+  stage.on("activeModelChanged", schedulePanelRefresh);
+  stage.on("selectionChanged", () => { renderEntities(); geometryChecks.render(); });
+  stage.on("visibilityChanged", schedulePanelRefresh);
+  stage.on("materialChanged", () => {
+    renderMaterialControls();
+    renderEntities();
+  });
+  stage.on("sectionsChanged", sections.render);
+  bindHistory(stage, () => { sections.sync(); syncCameraControls(); });
+
   function renderModelList(): void {
     region.sync();
     bookmarks.render();
     sections.render();
     geometryChecks.render();
-    modelList.replaceChildren();
     renderEntities();
     dropHint.hidden = stage.modelList.length > 0;
     const active = stage.active;
@@ -272,194 +270,12 @@ export function createApp(stage: Stage): AppHandle {
     printability.refresh();
     fitAllBtn.disabled = !stage.modelList.some(({ root }) => root.visible);
     el<HTMLButtonElement>("fitBtn").disabled = active === null;
-    if (stage.modelList.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "empty";
-      empty.textContent = "打开一个模型，开始探索";
-      modelList.append(empty);
-      shotBtn.disabled = true;
-      return;
-    }
-    shotBtn.disabled = false;
-
-    for (const handle of stage.modelList) {
-      const item = document.createElement("li");
-      item.className = handle.id === stage.active?.id ? "model-item active" : "model-item";
-
-      const pick = document.createElement("button");
-      pick.type = "button";
-      pick.className = "name";
-      pick.hidden = false;
-      pick.style.background = "transparent";
-      pick.style.border = "none";
-      pick.style.color = "inherit";
-      pick.style.textAlign = "left";
-      pick.style.cursor = "pointer";
-      pick.style.padding = "0";
-      pick.title = "设为当前模型（剖面 / 视图以它为准）";
-      const nameSpan = document.createElement("div");
-      nameSpan.className = "name";
-      nameSpan.textContent = handle.name;
-      const subSpan = document.createElement("div");
-      subSpan.className = "sub";
-      subSpan.textContent = `${FORMAT_TITLES[handle.format] ?? handle.format} · ${handle.stats.triangles.toLocaleString()} 面`;
-      pick.append(nameSpan, subSpan);
-      pick.addEventListener("click", () => {
-        stage.setActive(handle.id);
-        renderModelList();
-        renderStats();
-      });
-
-      const visibility = document.createElement("button");
-      visibility.type = "button";
-      visibility.className = "icon-btn";
-      const visible = stage.isVisible(handle.id);
-      visibility.textContent = visible ? "◉" : "◎";
-      visibility.title = visible ? "隐藏" : "显示";
-      visibility.addEventListener("click", () => {
-        stage.setVisible(handle.id, !visible);
-        renderModelList();
-      });
-
-      const fit = document.createElement("button");
-      fit.type = "button";
-      fit.className = "icon-btn";
-      fit.textContent = "⤢";
-      fit.title = "缩放到这个模型";
-      fit.addEventListener("click", () => {
-        stage.setActive(handle.id);
-        stage.fitToActive();
-        renderModelList();
-      });
-
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "icon-btn";
-      remove.textContent = "×";
-      remove.title = "移除";
-      remove.addEventListener("click", () => {
-        if (handle.loading) { cancelController?.abort(); return; }
-        stage.removeModel(handle.id);
-        renderModelList();
-        renderStats();
-      });
-
-      item.append(pick, visibility, fit, remove);
-      modelList.append(item);
-    }
+    panel.renderList();
   }
 
   function renderStats(): void {
-    statsBox.replaceChildren();
     inspection.syncModel();
-    const handle = stage.active;
-    if (handle === null) {
-      sourceUnitSelect.disabled = true;
-      sourceUnitSelect.options[0].textContent = "选择源单位";
-      sourceUnitSelect.value = "";
-      setStatus("等待文件");
-      addStat("状态", "等待文件");
-      return;
-    }
-    const size = handle.stats.size;
-    const manual = handle.sourceUnit.manualUnit !== undefined;
-    sourceUnitSelect.disabled = handle.sourceUnit.mmPerUnit !== null && !manual;
-    sourceUnitSelect.options[0].textContent = handle.sourceUnit.mmPerUnit === null ? "选择源单位" : "文件单位已确定";
-    sourceUnitSelect.options[0].disabled = manual;
-    sourceUnitSelect.value = handle.sourceUnit.manualUnit ?? "";
-    addStat("文件", handle.name);
-    addStat("格式", FORMAT_TITLES[handle.format] ?? handle.format);
-    addStat("源单位", handle.sourceUnit.label);
-    addStat("顶点", handle.stats.vertices.toLocaleString());
-    addStat("三角面", handle.stats.triangles.toLocaleString());
-    addStat("独立网格部件", String(handle.parts.length));
-    const dimensions = size.toArray().map((value) =>
-      (handle.sourceUnit.mmPerUnit === null ? value : convertLength(value, unit))
-        .toLocaleString("zh-CN", { maximumFractionDigits: 6 })
-    ).join(" × ");
-    addStat("包围盒 X × Y × Z", `${dimensions} ${handle.sourceUnit.mmPerUnit === null ? "文件坐标（单位未知）" : UNIT_LABEL[unit]}`);
-    addStat("文件大小", `${(handle.bytes / 1024 / 1024).toFixed(2)} MB`);
-    setStatus(`已加载 ${stage.modelList.length} 个模型`);
-  }
-
-  function addStat(label: string, value: string): void {
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    const dd = document.createElement("dd");
-    dd.textContent = value;
-    dd.title = value;
-    statsBox.append(dt, dd);
-  }
-
-  // ------------------------------------------------------------------ opening files
-
-  async function openFiles(files: File[]): Promise<void> {
-    if (busy) {
-      toast("上一个文件还在解析，稍等一下…", "warn");
-      return;
-    }
-    const primaries = primaryFiles(files);
-    if (primaries.length === 0) {
-      toast(`没识别到模型文件，支持：${ACCEPTED_EXTENSIONS.join(" ")}`, "error", 7000);
-      return;
-    }
-
-    busy = true;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    cancelController = controller;
-    setStatus("解析中…");
-    let opened = 0;
-
-    try {
-      const notes: string[] = [];
-      for (const file of primaries) {
-        if (signal.aborted) {
-          break;
-        }
-        showProgress(`读取 ${file.name}`, null);
-        const { model: parsed, handle } = await importFile({
-          file, files, signal, stage, quality: cadQuality,
-          report: ({ label, ratio }) => showProgress(`${file.name} · ${label}`, ratio),
-          refresh: () => { renderModelList(); renderStats(); },
-          streaming: value => progressWrap.classList.toggle("streaming", value),
-          syncCamera: syncCameraControls
-        });
-        const companions = parsed.format === "obj" || parsed.format === "gltf"
-          ? files.filter(other => !primaries.includes(other)).sort((a, b) => a.name.localeCompare(b.name))
-          : [];
-        const cad = parsed.format === "step" || parsed.format === "iges" || parsed.format === "brep";
-        bookmarks.bindFile(handle, [file, ...companions], cad ? `${parsed.format}:${cadQuality}:${import.meta.env.MZ_CAD_REVISION}` : parsed.format);
-        opened += 1;
-        notes.push(...parsed.warnings);
-      }
-
-      if (signal.aborted) {
-        toast("已取消", "warn");
-      } else if (opened > 0) {
-        setSidebarOpen(false);
-        // Loader notes ride along with the confirmation: toasting them separately let the
-        // confirmation overwrite them in the same tick, so the user never saw them at all.
-        const summary = opened === 1 ? `已打开 ${primaries[0].name}` : `已打开 ${opened} 个模型`;
-        toast(notes.length === 0 ? summary : `${summary} · ${notes.join(" · ")}`, notes.length === 0 ? "info" : "warn", notes.length === 0 ? 4000 : 9000);
-      }
-    } catch (error) {
-      const message = describeError(error);
-      if (signal.aborted) {
-        toast("已取消", "warn");
-      } else {
-        toast(`打开失败：${message}`, "error", 9000);
-        setStatus("打开失败");
-      }
-    } finally {
-      busy = false;
-      cancelController = null;
-      hideProgress();
-      renderModelList();
-      renderStats();
-    }
-    // Edge generation is a separate display task. The model remains usable during it.
-    if (opened > 0 && stage.style === "edges") await applyStyle("edges");
+    panel.renderStats(unit);
   }
 
   function reportEdgeProgress(done: number, total: number): void {
@@ -475,13 +291,13 @@ export function createApp(stage: Stage): AppHandle {
 
   async function applyStyle(style: DisplayStyle): Promise<void> {
     const request = ++styleRequest;
-    const canShowProgress = (): boolean => request === styleRequest && !busy;
+    const canShowProgress = (): boolean => request === styleRequest && !opening.busy;
     syncStyleControls(style);
     try {
       if (canShowProgress() && style === "edges") {
         showProgress("生成边线…", null, false);
       }
-      await stage.setDisplayStyle(style, (done, total) => {
+      await stage.materials.setDisplayStyle(style, (done, total) => {
         if (canShowProgress()) reportEdgeProgress(done, total);
       });
     } catch (error) {
@@ -505,23 +321,17 @@ export function createApp(stage: Stage): AppHandle {
 
   for (const option of materialOptions) {
     option.addEventListener("click", () => {
-      stage.setActiveMaterial(option.dataset["material"] as MaterialPreset);
-      renderMaterialControls();
+      stage.materials.apply(option.dataset["material"] as MaterialPreset);
     });
   }
 
   gridToggle.addEventListener("change", () => {
-    stage.setGridVisible(gridToggle.checked);
+    stage.view.setGridVisible(gridToggle.checked);
   });
   // The control, not the stage, owns the default: the grid starts hidden and only the user shows it.
-  stage.setGridVisible(gridToggle.checked);
+  stage.view.setGridVisible(gridToggle.checked);
 
-  environmentToggle.addEventListener("change", () => {
-    stage.setEnvironment(environmentToggle.checked);
-  });
-  stage.setEnvironment(environmentToggle.checked);
-  const lightBackground = el<HTMLInputElement>("lightBackground");
-  lightBackground.addEventListener("change", () => stage.setLightBackground(lightBackground.checked));
+  bindScenePresentation(stage);
 
   unitSelect.addEventListener("change", () => {
     unit = unitSelect.value as MeasurementUnit;
@@ -533,8 +343,7 @@ export function createApp(stage: Stage): AppHandle {
     const active = stage.active;
     const chosen = sourceUnitSelect.value as MeasurementUnit;
     if (active === null || !(chosen in UNIT_LABEL)) return;
-    stage.setSourceUnit(active.id, chosen);
-    renderStats();
+    stage.models.setUnit(active.id, chosen);
     geometryChecks.render();
   });
 
@@ -542,7 +351,7 @@ export function createApp(stage: Stage): AppHandle {
   function applyEdgeWidth(width: number, persist: boolean): void {
     edgeWidthRange.value = String(width);
     edgeWidthValue.textContent = `${width.toFixed(1)}px`;
-    stage.setEdgeWidth(width);
+    stage.materials.setEdgeWidth(width);
     if (persist) storePreference("edgeWidth", String(width));
   }
 
@@ -563,7 +372,7 @@ export function createApp(stage: Stage): AppHandle {
 
   /** The remembered view preferences: how this person likes to look at a model, not a property of a file. */
   function applyController(kind: ControllerKind, announce: boolean): void {
-    stage.setController(kind);
+    stage.view.setController(kind);
     controllerSelect.value = kind;
     storePreference("controller", kind);
     if (announce) {
@@ -578,7 +387,7 @@ export function createApp(stage: Stage): AppHandle {
   });
 
   function applyProjection(projection: Projection): void {
-    stage.setProjection(projection);
+    stage.view.setProjection(projection);
     syncProjectionControls();
     storePreference("projection", projection);
   }
@@ -608,13 +417,8 @@ export function createApp(stage: Stage): AppHandle {
    * reloading. The anchor keeps its href, so ⌘/middle click still opens a clean copy.
    */
   function goHome(): void {
-    cancelController?.abort();
-    for (const handle of [...stage.modelList]) {
-      stage.removeModel(handle.id);
-    }
-    stage.setStandardView("iso", false);
-    renderModelList();
-    renderStats();
+    stage.models.clear();
+    stage.view.goTo("iso", false);
   }
 
   el<HTMLAnchorElement>("brandLink").addEventListener("click", (event) => {
@@ -638,16 +442,14 @@ export function createApp(stage: Stage): AppHandle {
   });
 
   el<HTMLButtonElement>("demoBtn").addEventListener("click", () => {
-    if (busy) return;
-    stage.addModel(createDemo(), "ORBITAL · 装配示例");
-    stage.setStandardView("iso", false);
-    renderModelList();
-    renderStats();
+    if (opening.busy) return;
+    stage.models.add(createDemo(), "ORBITAL · 装配示例");
+    stage.view.goTo("iso", false);
     if (stage.style === "edges") void applyStyle("edges");
   });
 
   cancelBtn.addEventListener("click", () => {
-    cancelController?.abort();
+    opening.cancel();
   });
 
   shotBtn.addEventListener("click", () => {
@@ -721,9 +523,10 @@ export function createApp(stage: Stage): AppHandle {
   });
 
   createNavCube(stage, el<HTMLElement>("navCube"));
-  el<HTMLButtonElement>("isoBtn").addEventListener("click", () => stage.setStandardView("iso"));
+  el<HTMLButtonElement>("isoBtn").addEventListener("click", () => stage.view.goTo("iso"));
+  const gesture = sliderGesture(explodeRange);
   explodeRange.addEventListener("input", () => {
-    stage.setExplode(Number(explodeRange.value) / 100);
+    stage.commands.explode(Number(explodeRange.value) / 100, gesture());
     el<HTMLOutputElement>("explodeValue").value = `${explodeRange.value}%`;
     explodeBtn.classList.toggle("active", Number(explodeRange.value) > 0);
   });
@@ -740,11 +543,11 @@ export function createApp(stage: Stage): AppHandle {
     });
   }
   el<HTMLButtonElement>("fitBtn").addEventListener("click", () => {
-    stage.fitToActive();
+    stage.view.fit();
   });
   fitAllBtn.addEventListener("click", () => {
     setSidebarOpen(false);
-    stage.fitToScene();
+    stage.view.fitScene();
   });
 
   // ------------------------------------------------------------------ drag & drop
@@ -808,12 +611,12 @@ export function createApp(stage: Stage): AppHandle {
     }
     switch (event.key.toLowerCase()) {
       case "f":
-        if (event.shiftKey) stage.fitToScene();
-        else stage.fitToActive();
+        if (event.shiftKey) stage.view.fitScene();
+        else stage.view.fit();
         return;
       case "g":
         gridToggle.checked = !gridToggle.checked;
-        stage.setGridVisible(gridToggle.checked);
+        stage.view.setGridVisible(gridToggle.checked);
         return;
       case "w": {
         const next: DisplayStyle = stage.style === "solid" ? (stage.hasCadEdges ? "edges" : "wireframe") : stage.style === "edges" ? "wireframe" : stage.style === "wireframe" ? "xray" : "solid";
@@ -836,6 +639,7 @@ export function createApp(stage: Stage): AppHandle {
     cadEngine: () => cadEngineState,
     setController: (kind) => applyController(kind, false),
     setProjection: applyProjection,
+  edgeOverlay: (modelId) => stage.edgeOverlayState(modelId),
     summary: () => ({
       models: stage.modelList.map((handle) => ({
         id: handle.id,
@@ -843,7 +647,7 @@ export function createApp(stage: Stage): AppHandle {
         format: handle.format,
         triangles: handle.stats.triangles,
         vertices: handle.stats.vertices,
-        visible: stage.isVisible(handle.id),
+        visible: stage.models.isVisible(handle.id),
         sizeMm: handle.sourceUnit.mmPerUnit === null ? null : [handle.stats.size.x, handle.stats.size.y, handle.stats.size.z]
       })),
       activeId: stage.active?.id ?? null,
@@ -874,42 +678,6 @@ export function createApp(stage: Stage): AppHandle {
 function stripExtension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
-}
-
-/** @entry Bind the local graphics preference and show diagnostics for the latest visible frame. */
-function bindGraphicsSettings(stage: Stage, sidebar: HTMLDialogElement): () => void {
-  const details = el<HTMLDetailsElement>("graphicsDetails");
-  const select = el<HTMLSelectElement>("graphicsMode");
-  const hint = el<HTMLElement>("graphicsHint");
-  const stats = el<HTMLDListElement>("graphicsStats");
-  const resolution = el<HTMLElement>("graphicsResolution");
-  const calls = el<HTMLElement>("graphicsDrawCalls");
-  const triangles = el<HTMLElement>("graphicsTriangles");
-  const format = new Intl.NumberFormat("zh-CN");
-  const remembered = readPreference("graphics");
-  if (isGraphicsMode(remembered)) stage.setGraphicsMode(remembered);
-  select.value = stage.graphicsMode;
-  hint.textContent = GRAPHICS_HINT[stage.graphicsMode];
-  select.addEventListener("change", () => {
-    const mode = select.value;
-    if (!isGraphicsMode(mode)) return;
-    stage.setGraphicsMode(mode);
-    storePreference("graphics", mode);
-    hint.textContent = GRAPHICS_HINT[mode];
-  });
-
-  function renderStats(): void {
-    if (!sidebar.open || !details.open) return;
-    const frame = stage.graphicsFrame;
-    stats.hidden = stage.active === null || frame === null;
-    if (stats.hidden || frame === null) return;
-    resolution.textContent = `${frame.width} × ${frame.height} px`;
-    calls.textContent = format.format(frame.drawCalls);
-    triangles.textContent = format.format(frame.triangles);
-  }
-
-  details.addEventListener("toggle", renderStats);
-  return renderStats;
 }
 
 function readStoredEdgeWidth(): number {

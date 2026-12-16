@@ -1,4 +1,4 @@
-import { PRESSURE_COLORS } from "../postprocessing/presentation/pressureScale";
+import { PRESSURE_COLORS } from "../postprocessing";
 
 export type PressureCaption = { unit: string; low: string; high: string; reading: string; constant: boolean };
 const width = 220;

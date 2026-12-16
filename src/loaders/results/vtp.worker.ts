@@ -1,6 +1,5 @@
+import { preparePressureDisplay, type PressureSurface } from "../../postprocessing";
 import { parsePressureVtp } from "./vtpParser";
-
-import { preparePressureDisplay, type PressureSurface } from "../../postprocessing/presentation/pressureDisplay";
 
 export type VtpResult = { ok: true; surface: PressureSurface } | { ok: false; error: string };
 

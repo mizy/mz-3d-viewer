@@ -1,6 +1,5 @@
+import type { ModelHandle, PrintabilityMesh } from "../viewer";
 import * as THREE from "three/webgpu";
-import type { ModelHandle } from "../viewer/stage";
-import type { PrintabilityMesh } from "../viewer/printability";
 
 export type ExtractedPrintabilityMesh = Readonly<{
   mesh: PrintabilityMesh;

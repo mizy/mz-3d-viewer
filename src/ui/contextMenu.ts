@@ -1,5 +1,5 @@
-import type { DisplayStyle } from "../renderer/geometry/appearance";
-import type { Stage } from "../viewer/stage";
+import type { DisplayStyle } from "../renderer";
+import type { Stage } from "../viewer";
 import { DISPLAY_MODES } from "./displayMenu";
 
 export type ContextMenuActions = Readonly<{
@@ -57,7 +57,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   }
 
   async function build(clientX: number, clientY: number, request: number): Promise<void> {
-    const hit = await stage.pick(clientX, clientY, { partAtClick: true });
+    const hit = await stage.selection.pick(clientX, clientY, { partAtClick: true });
     if (request !== token || stage.modelList.length === 0) return;
     const model = hit ? stage.modelList.find(model => model.id === hit.modelId) : stage.active;
     const partIndex = hit?.partIndex ?? model?.selectedPart ?? null;
@@ -99,7 +99,7 @@ export function createContextMenu(stage: Stage, canvas: HTMLCanvasElement, actio
   }
 
   function showCandidates(x: number, y: number): void {
-    const parts = stage.partsAt(x, y);
+    const parts = stage.selection.partsAt(x, y);
     const counts = new Map<string, number>();
     for (const { mesh } of parts) counts.set(mesh.name, (counts.get(mesh.name) ?? 0) + 1);
     const multiModel = new Set(parts.map(part => part.modelId)).size > 1;

@@ -1,12 +1,9 @@
+import { createRenderer, type GraphicsMode, type TransparencyMode } from "../renderer";
+import { Stage, ResourceScope, toDisposable, type ScenePreset } from "../viewer";
+import type { CadQuality } from "../loaders/cpu";
+import type { ParsedModel } from "../loaders";
 import * as THREE from "three/webgpu";
-import { createRenderer } from "../renderer/frames/createRenderer";
-import { Stage } from "../viewer/stage";
-import { disposeObject } from "../renderer/frames/dispose";
-import { ACCEPTED_EXTENSIONS, primaryFiles } from "../loaders/files/formats";
-import type { ParsedModel } from "../loaders/mesh/types";
-import type { CadQuality } from "../loaders/cad/step";
-import { parseModel, type ParseOptions } from "./parse";
-import type { GraphicsMode } from "../renderer/frames/navigationQuality";
+import type { ParseOptions } from "./parse";
 
 export type ViewerOptions = Readonly<{
   /** OpenCascade tessellation quality for CAD imports. Defaults to "standard". */
@@ -17,11 +14,17 @@ export type ViewerOptions = Readonly<{
   edges?: boolean;
   /** Viewport quality during motion. Defaults to adaptive navigation. */
   graphicsMode?: GraphicsMode;
+  /** Background, lighting and reflection preset. Defaults to the dark studio. */
+  scenePreset?: ScenePreset;
+  /** Translucent blend order. Defaults to weighted order-independent blending. */
+  transparencyMode?: TransparencyMode;
 }>;
 
 export type ModelViewer = Readonly<{
   /** The underlying stage: camera, section planes, display modes, picking. */
   stage: Stage;
+  models: Stage["models"];
+  commands: Stage["commands"];
   backend: "webgpu";
   load: (input: File | readonly File[], options?: ParseOptions) => Promise<ParsedModel[]>;
   clear: () => void;
@@ -37,60 +40,37 @@ export type ModelViewer = Readonly<{
  */
 export async function createModelViewer(canvas: HTMLCanvasElement, options: ViewerOptions = {}): Promise<ModelViewer> {
   const renderer = await createRenderer(canvas);
-  const stage = new Stage(renderer, canvas);
+  const stage = new Stage(renderer, canvas, options.quality);
   if (options.graphicsMode !== undefined) stage.setGraphicsMode(options.graphicsMode);
+  if (options.scenePreset !== undefined) stage.setScenePreset(options.scenePreset);
+  if (options.transparencyMode !== undefined) stage.setTransparencyMode(options.transparencyMode);
   if (options.background !== undefined) {
     stage.scene.background = new THREE.Color(options.background);
   }
   stage.resize();
   if (options.edges === false) await stage.setDisplayStyle("solid");
+  const resources = new ResourceScope();
   const observer = new ResizeObserver(() => stage.resize());
   observer.observe(canvas);
+  resources.defer(() => stage.dispose());
+  resources.add(toDisposable(observer));
 
-  async function load(input: File | readonly File[], parseOptions: ParseOptions = {}): Promise<ParsedModel[]> {
-    const signal = parseOptions.signal;
-    signal?.throwIfAborted();
-    const files = Array.isArray(input) ? [...input] : [input as File];
-    const primaries = primaryFiles(files);
-    if (primaries.length === 0) {
-      throw new Error(`没识别到模型文件，支持：${ACCEPTED_EXTENSIONS.join(" ")}`);
-    }
-    const parsed: ParsedModel[] = [];
-    for (const file of primaries) {
-      const model = await parseModel(file, {
-        ...parseOptions,
-        companions: files,
-        quality: parseOptions.quality ?? options.quality,
-        renderer: parseOptions.renderer ?? renderer
-      });
-      if (signal?.aborted) {
-        disposeObject(model.root);
-        signal.throwIfAborted();
-      }
-      const handle = stage.addModel(model, file.name);
-      stage.setBytes(handle.id, file.size);
-      stage.fitToActive();
-      parsed.push(model);
-    }
-    // Edges are built lazily, so the first load has to ask for them once.
-    if (stage.style === "edges") await stage.setDisplayStyle("edges");
-    signal?.throwIfAborted();
-    return parsed;
+  function load(input: File | readonly File[], parseOptions: ParseOptions = {}): Promise<ParsedModel[]> {
+    return stage.models.load(input, parseOptions).result;
   }
 
   function clear(): void {
-    for (const handle of [...stage.modelList]) stage.removeModel(handle.id);
+    stage.models.clear();
   }
 
   return {
-    stage,
+    stage, models: stage.models, commands: stage.commands,
     backend: "webgpu",
     load,
     clear,
     resize: () => stage.resize(),
     dispose: () => {
-      observer.disconnect();
-      stage.dispose();
+      resources.dispose();
     }
   };
 }

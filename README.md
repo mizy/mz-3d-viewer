@@ -77,6 +77,10 @@ so no build step is needed for the rendering and API stories:
 - **Viewer/Rendering** — `createModelViewer` on real sample files, then display styles, section
   cuts, explode, projection/views, grid/environment
   and material presets on the procedural assembly. The badge shows the backend that actually started.
+- **Viewer/Transparency → Alpha Layers** — compare forward and reversed triangle submission on the
+  same geometry in `weighted` and `sorted` modes. Controls also expose an opaque blocker, selection,
+  clipping, X-ray and scene presets. **Layered Glass** shows native transmission over colored targets
+  and the baked floor. Both stories report the render path used for the frame.
 - **Package/API** — `detectFormat` / `ACCEPTED_EXTENSIONS` / exports table, `parseModel` with progress
   and quality presets, `parseFiles` with OBJ companion files, `configureCadAssets`, and aborting a
   running STEP parse.
@@ -112,6 +116,44 @@ await viewer.load(fileInput.files[0]);   // STEP / IGES / BREP / 3MF / STL / OBJ
 
 Drag with the left mouse button from a model surface to rotate around the pressed point. The viewer
 draws a small crosshair at the rotation centre in the canvas.
+
+To update an overlay after each draw, call `viewer.stage.on("render", drawOverlay)`.
+Pass the same function to `viewer.stage.off("render", drawOverlay)` to stop listening.
+Each stage fires its own render events and clears its listeners on disposal. A listener that
+throws is reported without preventing the remaining listeners from running.
+
+For progress and cancellation, start a task instead of awaiting `viewer.load()` directly.
+Both APIs use the same loader. The task accepts a single File or a File array.
+
+```ts
+const task = viewer.models.load(Array.from(fileInput.files ?? []), { quality: "standard" });
+task.on("progress", ({ file, label }) => console.log(file.name, label));
+task.on("preview", handle => console.log("Preview", handle.id));
+await task.result;
+
+viewer.stage.parts.hide(0);
+viewer.commands.undo();
+viewer.commands.redo();
+```
+
+Call `task.cancel()` to abort only this task. Its result rejects with an AbortError.
+An unfinished preview is removed. Files already imported in the batch stay in the scene.
+`viewer.clear()` cancels all tasks and removes the models. `viewer.dispose()` also releases
+the observer, listeners and stage. Use `task.off(event, listener)` to unsubscribe early.
+`viewer.load()` and `viewer.models.load()` also accept external files through `companions`.
+
+```ts
+await viewer.load(meshFile, { companions: [materialFile, textureFile] });
+```
+
+Stage groups its API under `models`, `parts`, `materials`, `section`, `view` and `selection`.
+These groups are the canonical application API. Existing flat methods, the Three.js camera and
+the `stage.sections` array remain as a compatibility layer. Use the grouped setters for undoable
+visibility, material, source unit and section edits.
+The app also records explosion adjustments and inspection view recalls. History keeps up
+to 100 edits, targets the original model and removes affected entries when a model is
+removed. Hover, camera movement and file imports stay outside history. In the app use
+Ctrl/Cmd+Z to undo and Ctrl/Cmd+Shift+Z or Ctrl+Y to redo.
 
 Headless, when the geometry only has to land in your own scene:
 
@@ -169,7 +211,8 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Right-click menu:** right-click a surface to fit, hide or isolate the part under the pointer or hide its model. With a part selected, right-click empty canvas to hide or isolate the selection within its model. Use Show All to restore visibility across the scene. The menu opens on right-button release so a right-drag still pans the camera.
 - **Home:** the MZ logo (top-left) clears the scene and returns to the landing state in place, without a reload; the anchor keeps its `href`, so ⌘/middle click still opens a clean copy. It carries a full 44px target with hover feedback.
 - **Grid:** off on first load. The sidebar switch or `g` turns the floor grid on.
-- **Environment:** a studio environment map painted in code (no HDR to download, still offline) lights the scene and gives glass, paint and chrome something to reflect. Without it a window is effectively invisible: a dielectric reflects about 4%, so the glass only shows the cabin behind it. The sidebar switch turns it off for flat, light-only shading.
+- **Scene presets:** choose a dark studio, bright studio, glass showcase, baked lighting or technical lighting under Scene Settings → Display. The studios use local procedural HDR lighting. The glass and baked presets add a floor with a precomputed irradiance light map on a second UV channel. The floor stays outside model picking and framing. The environment switch controls reflections, and the light background switch overrides the preset's background color.
+- **Transparency:** Scene Settings → Graphics Performance defaults to weighted order-independent alpha blending for X-ray, ghosted parts and ordinary translucent surfaces. The viewer uses its existing sorted render path for transmission glass, incompatible blend modes or adapters without the required MRT support. Choose **原始材质** to inspect authored glTF glass or alpha while using these presets.
 - **Open files:** the picker, or a drop anywhere in the window — top bar, dock and nav cube included. A file drag is announced over the whole window, cancels the browser's own "open this file" default, and closes the workspace panel so the drop target stays visible.
 - **Explode:** first opening animates to 50%. CAD layouts hold a principal body in place, add spacing along thin axes, and try axis-aligned exits that preserve the separation of the other parts throughout travel. Regular arrays retain their rows and columns. Drag up to 200% or reassemble at 0%. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
 - **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. Click the current mode in the dock to choose 实体, 带边线, 线框 or X 光. The same modes are available in the right-click menu and cycle with `w`. Use 拾取 to choose 面 / 边 or 部件. Edges are
@@ -178,6 +221,8 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
   the one-pixel hairline the GPU gives `LineBasicMaterial`; a negative polygon offset puts them in
   front of the faces they belong to instead of fighting with them. CAD models open with the source's solid and face colors. Unstyled CAD surfaces use neutral gray.
   Material presets apply to the active model. Choose Original to restore source colors and textures.
+  Select one part to show its imported PBR parameters in the collapsed **选中部件材质** section of the
+  parts panel; the readout keeps source values while a display preset is active.
 - **Picking and framing:** the picker next to the display controls switches between **面 / 边**
   and **体**. Face mode highlights one CAD face (one triangle on polygonal models) or a visible
   edge. Body mode highlights the whole part. Hover shows a thin amber outline. Selected faces and parts have a thicker blue
@@ -270,7 +315,7 @@ allowed dependency directions. Run `pnpm verify:architecture` to check the layou
 `pnpm typecheck` also runs this check.
 
 `main.ts` and the SDK compose the same domain modules. `viewer/parseOne.ts` connects the decoders
-to render adapters, `viewer/importFile.ts` owns progressive scene publication and rollback, and
+to render adapters, `viewer/modelLoader.ts` owns progressive scene publication and rollback, and
 `viewer/stage.ts` exposes scene operations to the SDK and DOM shell. The CPU-only package entry
 uses the decoders directly. `window.__mzViewer` exposes the stage, capture and summary for browser
 acceptance tests and local diagnostics.

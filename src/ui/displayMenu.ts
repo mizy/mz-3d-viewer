@@ -1,5 +1,4 @@
-import type { DisplayStyle } from "../viewer/stage";
-
+import type { DisplayStyle } from "../viewer";
 export const DISPLAY_MODES = [
   { style: "solid", label: "实体", detail: "仅显示表面" },
   { style: "edges", label: "带边线", detail: "表面与 CAD 边界" },

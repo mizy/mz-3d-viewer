@@ -1,6 +1,5 @@
+import { type SurfacePart, cadLayerRanks } from "../../data";
 import type { Material, Mesh } from "three/webgpu";
-import type { SurfacePart } from "../../data/arrays/surface";
-import { cadLayerRanks } from "../../data/arrays/cadLayers";
 
 const depthUnits = new WeakMap<Mesh, number>();
 

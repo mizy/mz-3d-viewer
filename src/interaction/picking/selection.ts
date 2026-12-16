@@ -1,4 +1,4 @@
-import type { CadFaceSpan } from "../../data/arrays/cadFaces";
+import type { CadFaceSpan } from "../../data";
 
 export type PickMode = "face" | "body";
 type PartTarget<Edge> = { partIndex: number; face: CadFaceSpan | null; edge: Edge | null };
@@ -11,8 +11,16 @@ export class SceneSelection<Edge> {
   mode: PickMode = "face";
   hovered: Target<Edge> | null = null;
 
-  constructor(private readonly sameEdge: (a: Edge | null, b: Edge | null) => boolean,
-    private readonly changed: (id: string) => void) {}
+  private readonly sameEdge: (a: Edge | null, b: Edge | null) => boolean;
+  private readonly changed: (id: string) => void;
+  private readonly hoverChanged: (id: string) => void;
+
+  constructor(sameEdge: (a: Edge | null, b: Edge | null) => boolean,
+    changed: (id: string) => void, hoverChanged: (id: string) => void = changed) {
+    this.sameEdge = sameEdge;
+    this.changed = changed;
+    this.hoverChanged = hoverChanged;
+  }
 
   register(id: string) {
     const state: ModelSelection<Edge> = { current: null, parts: new Set() };
@@ -67,8 +75,8 @@ export class SceneSelection<Edge> {
     const prev = this.hovered;
     if (prev?.modelId === next?.modelId && this.equal(prev, next)) return;
     this.hovered = next;
-    if (prev && prev.modelId !== next?.modelId) this.changed(prev.modelId);
-    if (next) this.changed(next.modelId);
+    if (prev && prev.modelId !== next?.modelId) this.hoverChanged(prev.modelId);
+    if (next) this.hoverChanged(next.modelId);
   }
 
   setMode(mode: PickMode): void {

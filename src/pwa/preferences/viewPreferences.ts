@@ -3,7 +3,9 @@ const keys = {
   controller: "mz-3d-viewer.controller",
   projection: "mz-3d-viewer.projection",
   edgeWidth: "mz-3d-viewer.edge-width",
-  graphics: "mz-viewer.graphics-mode"
+  graphics: "mz-viewer.graphics-mode",
+  scenePreset: "mz-3d-viewer.scene-preset",
+  transparency: "mz-3d-viewer.transparency"
 } as const;
 
 export function readPreference(key: keyof typeof keys): string | null {

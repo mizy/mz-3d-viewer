@@ -164,6 +164,40 @@ try {
   assert.deepEqual(paintedFaces, { redVertices: 4, blackVertices: 20, base: [0, 0, 0], valid: true });
   console.log("✓ STEP preserves an explicit red CAD face on a black solid in shared CPU and render buffers");
 
+  const companions = await page.evaluate(async () => {
+    const { viewer } = window.__pkg;
+    viewer.clear();
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const document = {
+      asset: { version: "2.0" },
+      buffers: [{ uri: "geometry.bin", byteLength: positions.byteLength }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3",
+        min: [0, 0, 0], max: [1, 1, 0] }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      nodes: [{ mesh: 0 }],
+      scenes: [{ nodes: [0] }],
+      scene: 0
+    };
+    const parsed = await viewer.load(
+      new File([JSON.stringify(document)], "triangle.gltf", { type: "model/gltf+json" }),
+      { companions: [new File([positions.buffer], "geometry.bin")] }
+    );
+    let meshes = 0, triangles = 0;
+    parsed[0].root.traverse(node => {
+      if (node.isMesh) {
+        meshes += 1;
+        triangles += (node.geometry.index?.count ?? node.geometry.attributes.position.count) / 3;
+      }
+    });
+    viewer.clear();
+    await window.__pkg.load(["/samples/step/cube-10x10.stp"]);
+    await window.__pkg.load(["/samples/3mf/inches.3mf"]);
+    return { meshes, triangles };
+  });
+  assert.deepEqual(companions, { meshes: 1, triangles: 1 });
+  console.log("✓ viewer.load accepts companions for a single glTF input");
+
   const headless = await page.evaluate(() => window.__pkg.parseOnly("/samples/stl/rack.stl"));
   assert.equal(headless.format, "stl");
   assert.equal(headless.mmPerUnit, null, "STL declares no unit, and the package says so");
@@ -326,13 +360,116 @@ try {
     return { idle, woke: renderer.info.frame > stopped };
   });
   assert.deepEqual(clock, { idle: true, woke: true }, "SDK animation can opt in, stop and resume on-demand rendering");
-  const cancelled = await page.evaluate(async () => {
-    const viewer = window.__pkg.viewer;
-    const capture = viewer.stage.captureNextFrame();
-    viewer.dispose();
-    return capture.then(() => false, error => error.message === "Viewer disposed");
+  const subscriptions = await page.evaluate(async () => {
+    const { stage } = window.__pkg.viewer;
+    const counts = [0, 0, 0];
+    stage.onRender = () => counts[0]++;
+    const draw = () => counts[1]++;
+    const other = () => counts[2]++;
+    stage.on("render", draw);
+    stage.on("render", draw);
+    stage.on("render", other);
+    await stage.captureNextFrame();
+    const first = counts[1];
+    const unique = first === counts[2];
+    stage.off("render", draw);
+    await stage.captureNextFrame();
+    stage.off("render", other);
+    stage.onRender = null;
+    return unique && first > 0 && counts[1] === first && counts[2] > first && counts[0] === counts[2];
   });
-  assert(cancelled, "disposing a viewer cancels pending frames and settles queued screenshots");
+  assert(subscriptions, "render subscribers unsubscribe independently of the SDK callback");
+  const lifecycle = await page.evaluate(async () => {
+    const { viewer } = window.__pkg;
+    const { stage, models, commands } = viewer;
+    const stl = new File([await (await fetch("/samples/stl/cube.stl")).arrayBuffer()], "cube.stl");
+    viewer.clear();
+    const aborted = promise => promise.then(() => false, error => error.name === "AbortError");
+    const cancelled = models.load(stl);
+    const concurrent = models.load(stl);
+    cancelled.cancel();
+    const taskCancelled = await aborted(cancelled.result);
+    await concurrent.result;
+    const first = models.active;
+    const ids = [];
+    const onActive = id => ids.push(id);
+    stage.on("activeModelChanged", onActive);
+    await viewer.load(stl);
+    stage.off("activeModelChanged", onActive);
+    const second = models.active;
+    const events = ids.length === 1 && ids[0] === second.id;
+    const before = first.appearance.preset;
+    models.activate(first.id);
+    stage.materials.apply("blue");
+    stage.parts.hide(0);
+    models.activate(second.id);
+    commands.undo();
+    commands.undo();
+    const restored = first.parts[0].mesh.visible && first.appearance.preset === before;
+    commands.redo();
+    commands.redo();
+    const isolated = first.appearance.preset === "blue" && !first.parts[0].mesh.visible &&
+      second.appearance.preset === before && second.parts[0].mesh.visible && stage.active === second;
+    models.remove(first.id);
+    const pruned = !commands.canUndo && !commands.canRedo;
+    const unknown = second.sourceUnit;
+    models.setUnit(second.id, "cm");
+    commands.undo();
+    const unit = second.sourceUnit.label === unknown.label && second.sourceUnit.mmPerUnit === unknown.mmPerUnit;
+    stage.section.set([{ axis: "x", ratio: 0.25, reversed: false }]);
+    const sections = stage.sections === stage.section.cuts && stage.sections[0].ratio === 0.25;
+    stage.commands.section(() => {
+      stage.section.clear();
+      stage.section.set([{ axis: "y", ratio: 0.75, reversed: true }]);
+    });
+    const sectionHistory = commands.undo() && stage.sections[0]?.axis === "x" &&
+      commands.undo() && stage.sections.length === 0 &&
+      commands.redo() && stage.sections[0]?.ratio === 0.25 &&
+      commands.redo() && stage.sections[0]?.axis === "y";
+    stage.section.clear();
+    let changes = 0;
+    stage.on("selectionChanged", () => changes++);
+    stage.setHoveredSurface({ modelId: second.id, partIndex: 0, edge: null, face: null });
+    stage.setHoveredSurface(null);
+    stage.selection.select(0);
+    const selection = changes === 1;
+    const cube = await (await fetch("/samples/step/cube-10x10.stp")).blob();
+    await viewer.load(new File([cube], "cube.stp"));
+    const cad = models.active;
+    const mesh = cad.parts[0].mesh;
+    models.activate(second.id);
+    stage.section.set([{ axis: "z", ratio: 0.5, reversed: false }]);
+    const placed = stage.section.place({ modelId: cad.id, partIndex: 0, mesh,
+      triangleIndex: 0, localPoint: mesh.position.clone() });
+    const faceHistory = placed && models.active === cad && stage.section.face?.enabled &&
+      !stage.sections.length && commands.undo() && !stage.section.face &&
+      stage.sections[0]?.axis === "z" && commands.redo() && stage.section.face?.enabled;
+    models.activate(second.id);
+    const faceIsolated = stage.section.face === null;
+    viewer.clear();
+    let releases = 0;
+    const control = new AbortController();
+    const cancelAtPublish = () => {
+      if (!stage.active || control.signal.aborted) return;
+      stage.active.parts[0].mesh.geometry.addEventListener("dispose", () => releases++);
+      control.abort();
+    };
+    stage.on("modelsChanged", cancelAtPublish);
+    const cancelledOnce = await aborted(viewer.load(stl, { signal: control.signal }));
+    stage.off("modelsChanged", cancelAtPublish);
+    const released = cancelledOnce && releases === 1 && models.list.length === 0;
+    const pending = viewer.load(stl);
+    await Promise.resolve();
+    const capture = stage.captureNextFrame();
+    viewer.dispose();
+    viewer.dispose();
+    const frame = await capture.then(() => false, error => error.message === "Viewer disposed");
+    const stopped = await aborted(pending) && stage.modelList.length === 0;
+    const closed = await viewer.load(stl).then(() => false, error => error.message === "Viewer disposed");
+    return { taskCancelled, events, restored, isolated, pruned, unit, sections, sectionHistory, selection, faceHistory, faceIsolated, released, frame, stopped, closed };
+  });
+  for (const [check, passed] of Object.entries(lifecycle)) assert(passed, `SDK lifecycle: ${check}`);
+  console.log("✓ SDK tasks, scoped events, cross-model history, section compatibility and disposal");
 
   const unavailable = await page.evaluate(async () => {
     const { createModelViewer, WebGPUUnavailableError } = await import("/dist-lib/index.js");

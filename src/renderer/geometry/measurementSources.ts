@@ -1,5 +1,5 @@
+import type { CadEdgeSegment, CadPlane } from "../../data";
 import * as THREE from "three/webgpu";
-import type { CadEdgeSegment, CadPlane } from "../../data/arrays/cadFaces";
 import { cadFaceAt } from "./cadFaces";
 import { edgeSourceMesh } from "./buildEdges";
 import type { SurfaceHit } from "./surfaceHit";

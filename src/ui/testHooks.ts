@@ -1,6 +1,5 @@
-import type { Stage, ControllerKind, Projection } from "../viewer/stage";
-import type { CadEngineWarmState } from "../pwa/appEngine/cadEngineWarm";
-import type { PrintabilityReport } from "../viewer/printability";
+import type { Stage, ControllerKind, Projection, PrintabilityReport } from "../viewer";
+import type { CadEngineWarmState } from "../pwa";
 
 export type ViewerTestHooks = {
   stage: Stage;
@@ -16,6 +15,8 @@ export type ViewerTestHooks = {
   /** Same path the sidebar select takes, minus the toast. */
   setController: (kind: ControllerKind) => void;
   setProjection: (projection: Projection) => void;
+  /** Stable diagnostics for the selected and hovered edge overlays. */
+  edgeOverlay: (modelId: string) => { selectedVisible: boolean; hoveredVisible: boolean };
   summary: () => {
     models: Array<{ id: string; name: string; format: string; triangles: number; vertices: number; visible: boolean; sizeMm: [number, number, number] | null }>;
     activeId: string | null;

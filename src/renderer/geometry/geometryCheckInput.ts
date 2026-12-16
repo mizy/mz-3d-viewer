@@ -1,5 +1,5 @@
+import type { SurfacePart } from "../../data";
 import * as THREE from "three/webgpu";
-import type { SurfacePart } from "../../data/arrays/surface";
 import { cadFaceSpans } from "./cadFaces";
 import { copyMeshArrays } from "./meshSnapshot";
 import type { ExplodePart } from "./explode";

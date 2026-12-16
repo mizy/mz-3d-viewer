@@ -1,15 +1,29 @@
-import { convertLength, type MeasurementUnit, type Stage } from "../viewer/stage";
-import type { SurfaceHit } from "../renderer/geometry/surfaceHit";
-import { measurePoints, scaleForPixels, type SurfaceAnchor } from "../interaction/inspection/measurement";
-import { createInspectionHover } from "../interaction/picking/inspectionHover";
-import { bindInspectionInput, type InspectionTool } from "../interaction/inspection/inspectionInput";
-import { measureCadEdge, measureCadPlanes, pickCadPlane, type EdgeReading, type PlaneAnchor, type PlaneReading } from "../viewer/measurementTools";
+import {
+  convertLength,
+  type MeasurementUnit,
+  type Stage,
+  measureCadEdge,
+  measureCadPlanes,
+  pickCadPlane,
+  type EdgeReading,
+  type PlaneAnchor,
+  type PlaneReading
+} from "../viewer";
+import type { SurfaceHit } from "../renderer";
+import {
+  measurePoints,
+  scaleForPixels,
+  type SurfaceAnchor,
+  createInspectionHover,
+  bindInspectionInput,
+  type InspectionTool
+} from "../interaction";
 import type { createPressureLegend } from "./pressureLegend";
 
 /** @entry Wire canvas picking, measurement annotations and the orthographic scale. */
-export function createInspection({ stage, canvas, readUnit, onSelect, pressure, section, suppressHover }: {
+export function createInspection({ stage, canvas, readUnit, pressure, section, suppressHover }: {
   stage: Stage; canvas: HTMLCanvasElement; readUnit: () => MeasurementUnit;
-  onSelect: () => void; pressure: ReturnType<typeof createPressureLegend>;
+  pressure: ReturnType<typeof createPressureLegend>;
   suppressHover: () => boolean;
   section: { armed(): boolean; place(hit: SurfaceHit | null): void };
 }): { render: () => void; syncModel: () => void } {
@@ -116,7 +130,7 @@ export function createInspection({ stage, canvas, readUnit, onSelect, pressure, 
     const mode = measureMode();
     snapRow.hidden = mode === "edge" || mode === "planes";
     const markersInView = panel.hidden ? [] : edge?.markers ?? planes?.markers ?? (firstPlane ? [firstPlane.marker] : anchors);
-    const projected = markersInView.map(anchor => stage.locateAnchor(anchor));
+    const projected = markersInView.map(anchor => stage.selection.locateAnchor(anchor));
     const { text, detail } = panel.hidden ? { text: "", detail: "" } : readout(projected);
     if (value.textContent !== text) value.textContent = text;
     if (details.textContent !== (detail ?? "")) details.textContent = detail ?? "";
@@ -174,14 +188,13 @@ export function createInspection({ stage, canvas, readUnit, onSelect, pressure, 
       if (current === "planes") return !planes;
       return anchors.length < (current === "distance" ? 2 : 3);
     },
-    pick: (x, y, options) => stage.pick(x, y, options),
+      pick: (x, y, options) => stage.selection.pick(x, y, options),
     accept: acceptHit
   });
 
   function acceptHit(intent: InspectionTool, hit: SurfaceHit | null, extend: boolean): void {
     if (intent === "section") {
       section.place(hit);
-      onSelect();
       return;
     }
     if (intent === "pressure") {
@@ -190,8 +203,7 @@ export function createInspection({ stage, canvas, readUnit, onSelect, pressure, 
       return;
     }
     if (intent === "select") {
-      stage.selectHit(hit, extend);
-      onSelect();
+      stage.selection.selectHit(hit, extend);
       return;
     }
     acceptMeasurement(intent, hit);
@@ -220,7 +232,7 @@ export function createInspection({ stage, canvas, readUnit, onSelect, pressure, 
 
   canvas.addEventListener("dblclick", () => {
     const selected = stage.active?.selectedPart;
-    if (tool() === "select" && selected != null) stage.fitToPart(selected);
+    if (tool() === "select" && selected != null) stage.parts.fit(selected);
   });
   function syncModel(): void {
     const active = stage.active;

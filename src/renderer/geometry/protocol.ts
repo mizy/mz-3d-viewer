@@ -1,4 +1,4 @@
-import type { CadFaceSpan } from "../../data/arrays/cadFaces";
+import type { CadFaceSpan } from "../../data";
 
 /** Copies of local-space geometry. The worker owns the transferred buffers. */
 export type EdgeRequest = Readonly<{

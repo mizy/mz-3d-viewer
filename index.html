@@ -109,6 +109,11 @@
       <button id="entityRegionSelect" class="text-btn" type="button">框选</button>
     </div>
     <ul id="entityList" class="entity-list"></ul>
+    <details id="entityMaterialDetails" class="entity-material" hidden>
+      <summary>选中部件材质</summary>
+      <dl id="entityMaterial" class="entity-material-list"></dl>
+      <p id="entityMaterialNote" class="entity-material-note" hidden></p>
+    </details>
     <div class="entities-actions">
       <button id="isolatePartBtn" class="text-btn" type="button" disabled>只看选中</button>
       <button id="hideSelectedPartsBtn" class="text-btn" type="button" aria-label="隐藏选中" hidden>隐藏</button>
@@ -197,6 +202,13 @@
     <div class="sidebar-heading"><h2 id="settingsTitle">场景设置</h2><button id="sidebarClose" class="icon-btn" type="button" aria-label="关闭设置面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <section class="panel"><div class="models-heading"><h3>场景模型</h3><button type="button" class="text-btn" id="fitAllBtn" disabled>适应全部</button></div><ul id="modelList" class="model-list"></ul></section>
     <section class="panel"><h3>显示</h3>
+      <label class="row">预制场景 <select id="scenePreset">
+        <option value="studio-dark">暗色摄影棚</option>
+        <option value="studio-bright">明亮摄影棚</option>
+        <option value="glass-showcase">玻璃展示</option>
+        <option value="baked-lighting">烘焙灯光</option>
+        <option value="technical-flat">工程平光</option>
+      </select></label>
       <label class="row switch-row">地板网格 <input type="checkbox" id="gridToggle" /></label>
       <label class="row switch-row">环境反射 <input type="checkbox" id="environmentToggle" checked /></label>
       <label class="row switch-row">浅色背景 <input type="checkbox" id="lightBackground" /></label>
@@ -208,6 +220,11 @@
         <option value="performance">性能优先</option>
       </select></label>
       <p class="panel-note" id="graphicsHint">场景负载较高时简化导航画面，停稳后恢复细节。</p>
+      <label class="row">透明混合 <select id="transparencyMode" aria-describedby="transparencyHint">
+        <option value="weighted">顺序无关（适用时）</option>
+        <option value="sorted">深度排序</option>
+      </select></label>
+      <p class="panel-note" id="transparencyHint">适用于 X 光和普通半透明。遇到透射玻璃或混合不受支持时，使用深度排序。</p>
       <dl class="stats" id="graphicsStats" hidden>
         <dt>视口分辨率</dt><dd id="graphicsResolution"></dd>
         <dt>绘制调用</dt><dd id="graphicsDrawCalls"></dd>

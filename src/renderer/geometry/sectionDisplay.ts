@@ -1,3 +1,4 @@
+import type { RegionSelection, SectionMode } from "../../data";
 import * as THREE from "three/webgpu";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -5,9 +6,7 @@ import { createEdgeMaterial } from "./buildEdges";
 import { isClosedCadSurface } from "./cadFaces";
 import { isVisible, partBounds, type ViewQuery } from "./partQueries";
 import { partsInRegion } from "./regionPick";
-import type { RegionSelection } from "../../data/arrays/screenRegion";
 import type { SurfaceHit } from "./surfaceHit";
-import type { SectionMode } from "../../data/catalog/inspectionView";
 import type { CutPlane, SectionMeasurements, SectionMesh, SectionRequest, SectionResponse } from "./sectionProtocol";
 import { copyMeshArrays } from "./meshSnapshot";
 

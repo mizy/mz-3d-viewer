@@ -16,6 +16,8 @@ export class EdgeHighlight {
     this.material.polygonOffsetUnits = -4;
   }
 
+  get isVisible(): boolean { return this.line?.visible === true; }
+
   set(hit: EdgeHit | null, visible: boolean, edgeWidth: number): void {
     if (!sameEdge(this.hit, hit)) {
       this.clear();

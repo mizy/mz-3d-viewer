@@ -1,7 +1,6 @@
+import type { StlDataset, SurfaceDataset, SurfacePart, CadBatchBuffers } from "../../data";
+import type { ParsedModel } from "../../loaders";
 import * as THREE from "three/webgpu";
-import type { StlDataset, SurfaceDataset } from "../../data/catalog/dataset";
-import type { SurfacePart, CadBatchBuffers } from "../../data/arrays/surface";
-import type { ParsedModel } from "../../loaders/mesh/types";
 import { createCadFaceMaterial, createDefaultModelMaterial } from "./materials";
 import { disposeObject } from "../frames/dispose";
 import { bindCadPart } from "./cadFaces";

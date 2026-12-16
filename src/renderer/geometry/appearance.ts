@@ -1,8 +1,7 @@
+import type { CadFaceSpan } from "../../data";
 import * as THREE from "three/webgpu";
-import { mrt, vec4 } from "three/tsl";
 import { cadLayerDepth, CadDepthMaterials } from "./cadLayerDepth";
 import { isClosedCadSurface } from "./cadFaces";
-import type { CadFaceSpan } from "../../data/arrays/cadFaces";
 
 export type DisplayStyle = "solid" | "edges" | "wireframe" | "xray";
 export const MATERIAL_PRESETS = {
@@ -25,11 +24,7 @@ type OutlineMark = { face: CadFaceSpan; selected: boolean };
 export type MeshOutline = { appearance: ModelAppearance; body: "selected" | "hovered" | null; marks: OutlineMark[] };
 
 const nodeMaterials = new THREE.StandardNodeLibrary();
-const masks = {
-  selected: mrt({ inspection: vec4(0, 1, 0, 1) }),
-  hovered: mrt({ inspection: vec4(1, 0, 0, 1) }),
-  both: mrt({ inspection: vec4(1, 1, 0, 1) })
-};
+export const inspectionMarks = new WeakMap<THREE.Material, { selected: boolean; hovered: boolean }>();
 export const SELECTED_EDGE_COLOR = 0x3da8ff;
 
 export type ModelAppearance = {
@@ -39,7 +34,7 @@ export type ModelAppearance = {
   ghosted: Set<THREE.Mesh>;
   ghostMaterials: Map<THREE.Material, { shell?: THREE.Material; solid?: THREE.Material }>;
   depthMaterials: CadDepthMaterials;
-  maskMaterials: Record<keyof typeof masks, Map<THREE.Material, THREE.NodeMaterial>>;
+  maskMaterials: Record<"selected" | "hovered" | "both", Map<THREE.Material, THREE.NodeMaterial>>;
   outlines: Map<THREE.Object3D, MeshOutline>;
   preset: MaterialPreset;
   override: { solid: THREE.MeshStandardNodeMaterial; xray: THREE.MeshStandardNodeMaterial } | null;
@@ -189,7 +184,7 @@ export function maskMaterial(appearance: ModelAppearance, source: THREE.Material
   if (cached !== undefined) return cached;
   const variant = nodeMaterials.fromMaterial(source.clone());
   if (variant === null) return source;
-  variant.mrtNode = masks[kind];
+  inspectionMarks.set(variant, { selected, hovered });
   cache.set(source, variant);
   return variant;
 }

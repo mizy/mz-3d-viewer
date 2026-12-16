@@ -1,8 +1,5 @@
-import { readStl } from "../loaders/mesh/stl";
-import { detectFormat } from "../loaders/files/formats";
-import type { SurfaceDataset } from "../data/catalog/dataset";
-import { readCadSurface, type CadQuality } from "../loaders/cad/step";
-import { readVtp } from "../loaders/results/vtp";
+import { readStl, detectFormat, readCadSurface, type CadQuality, readVtp } from "../loaders/cpu";
+import type { SurfaceDataset } from "../data";
 
 /** @entry Decode STL, CAD or pressure PolyData directly to CPU arrays using local workers. */
 export async function readSurfaceData(file: File, options: { signal?: AbortSignal; quality?: CadQuality } = {}): Promise<SurfaceDataset> {

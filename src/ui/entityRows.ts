@@ -1,5 +1,5 @@
-import { AssemblyTree, type AssemblyItem, type PartItem } from "../data/catalog/assembly";
-import type { ModelHandle, Stage } from "../viewer/stage";
+import { AssemblyTree, type AssemblyItem, type PartItem } from "../data";
+import type { ModelHandle, Stage } from "../viewer";
 import type { MenuItem, PresentMenu } from "./contextMenu";
 
 type Item = AssemblyItem | PartItem;
@@ -31,7 +31,7 @@ export class EntityRows {
   private selected: number | null = null;
 
   constructor(readonly model: ModelHandle, private readonly stage: Stage,
-    private readonly actions: { menu: PresentMenu; renderTree(): void; refresh(): void; multiSelect(): boolean }) {}
+    private readonly actions: { menu: PresentMenu; renderTree(): void; multiSelect(): boolean }) {}
 
   render(list: HTMLElement, query: string): boolean {
     this.tree.append(this.model.data.parts);
@@ -138,15 +138,14 @@ export class EntityRows {
     if (part) {
       label.dataset.part = String(part.index);
       label.onclick = event => {
-        this.stage.selectPart(part.index, this.isAdditive(event));
-        this.actions.refresh();
+        this.stage.parts.select(part.index, this.isAdditive(event));
       };
       const fit = document.createElement("button");
       fit.type = "button";
       fit.className = "icon-btn";
       fit.textContent = "⤢";
       fit.setAttribute("aria-label", `定位 ${item.name}`);
-      fit.onclick = () => { this.stage.selectPart(part.index); this.stage.fitToPart(part.index); this.actions.refresh(); };
+      fit.onclick = () => { this.stage.parts.select(part.index); this.stage.parts.fit(part.index); };
       header.append(fit);
       row.fit = fit;
     } else if (item.kind === "assembly") {
@@ -154,8 +153,7 @@ export class EntityRows {
       element.append(row.children);
       label.onclick = event => {
         if (this.isAdditive(event)) {
-          this.stage.togglePartSelection(item.members);
-          this.actions.refresh();
+          this.stage.parts.toggle(item.members);
           return;
         }
         const open = label.getAttribute("aria-expanded") !== "true";
@@ -167,9 +165,8 @@ export class EntityRows {
     }
     const setVisible = (visible: boolean) => {
       if (this.stage.active !== this.model) return;
-      if (part) this.stage.setPartVisible(part.index, visible);
-      else if (item.kind === "assembly") this.stage.setAssemblyVisible(item.path, visible);
-      this.actions.refresh();
+      if (part) this.stage.parts.setVisible(part.index, visible);
+      else if (item.kind === "assembly") this.stage.parts.setAssemblyVisible(item.path, visible);
     };
     eye.onclick = () => setVisible(this.visible(item, part) !== true);
     header.oncontextmenu = event => {

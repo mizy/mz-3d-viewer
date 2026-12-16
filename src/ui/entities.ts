@@ -1,9 +1,10 @@
+import type { Stage } from "../viewer";
 import { EntityRows } from "./entityRows";
 import type { PresentMenu } from "./contextMenu";
-import type { Stage } from "../viewer/stage";
+import { createPartMaterialDetails } from "./partMaterial";
 
 /** @entry Non-modal part inspection stays available while orbiting the model. */
-export function createEntities(stage: Stage, menu: PresentMenu, refresh: () => void, requestRegion: () => void): () => void {
+export function createEntities(stage: Stage, menu: PresentMenu, requestRegion: () => void): () => void {
   const panel = document.getElementById("entitiesPanel")!;
   const toggle = document.getElementById("entitiesBtn") as HTMLButtonElement;
   const search = document.getElementById("entitySearch") as HTMLInputElement;
@@ -16,6 +17,7 @@ export function createEntities(stage: Stage, menu: PresentMenu, refresh: () => v
   const region = document.getElementById("entityRegionSelect") as HTMLButtonElement;
   const multi = document.getElementById("entityMultiSelect") as HTMLButtonElement;
   const multiSelect = () => multi.getAttribute("aria-pressed") === "true";
+  const renderMaterial = createPartMaterialDetails();
   let rows: EntityRows | undefined;
   const empty = document.createElement("li");
   empty.className = "empty";
@@ -30,6 +32,7 @@ export function createEntities(stage: Stage, menu: PresentMenu, refresh: () => v
     toggle.disabled = handle === null;
     if (!handle) close();
     if (rows && rows.model !== handle) { rows = undefined; list.replaceChildren(); }
+    renderMaterial(handle, handle !== null && handle.selectedParts.size === 1 ? handle.selectedPart : null);
     if (panel.hidden || !handle) return;
     document.getElementById("entityCount")!.textContent = String(handle.parts.length);
     region.disabled = !handle.root.visible;
@@ -39,7 +42,7 @@ export function createEntities(stage: Stage, menu: PresentMenu, refresh: () => v
     const ghosted = count > 0 && [...handle.selectedParts].every(index => handle.appearance.ghosted.has(handle.parts[index].mesh));
     ghost.textContent = ghosted ? "取消半透明" : "半透明";
     ghost.setAttribute("aria-pressed", String(ghosted));
-    rows ??= new EntityRows(handle, stage, { menu, renderTree: render, refresh, multiSelect });
+    rows ??= new EntityRows(handle, stage, { menu, renderTree: render, multiSelect });
     empty.remove();
     if (!rows.render(list, search.value.trim().toLocaleLowerCase())) {
       empty.textContent = "没有匹配的部件";
@@ -60,11 +63,11 @@ export function createEntities(stage: Stage, menu: PresentMenu, refresh: () => v
   search.addEventListener("input", render);
   region.onclick = () => { close(); requestRegion(); };
   multi.onclick = () => multi.setAttribute("aria-pressed", String(!multiSelect()));
-  clear.addEventListener("click", () => { stage.selectPart(null); refresh(); });
-  isolate.addEventListener("click", () => { stage.isolateSelectedParts(); refresh(); });
-  hide.addEventListener("click", () => { stage.hideSelectedParts(); refresh(); });
-  ghost.addEventListener("click", () => { stage.toggleSelectedGhost(); refresh(); });
-  document.getElementById("showPartsBtn")!.addEventListener("click", () => { stage.showAllParts(); refresh(); });
+  clear.addEventListener("click", () => { stage.selection.clear(); });
+  isolate.addEventListener("click", () => { stage.parts.isolateSelected(); });
+  hide.addEventListener("click", () => { stage.parts.hideSelected(); });
+  ghost.addEventListener("click", () => { stage.parts.ghostSelected(); });
+  document.getElementById("showPartsBtn")!.addEventListener("click", () => { stage.parts.showAllActive(); });
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       close();

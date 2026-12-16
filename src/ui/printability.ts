@@ -1,5 +1,5 @@
-import type { Stage } from "../viewer/stage";
 import {
+  type Stage,
   DEFAULT_PRINTABILITY_PARAMS,
   PRINTABILITY_MATERIALS,
   normalizePrintabilityParams,
@@ -9,7 +9,7 @@ import {
   type PrintabilityReport,
   type PrintabilitySeverity,
   type PrintabilityWorkerRequest
-} from "../viewer/printability";
+} from "../viewer";
 import { extractPrintabilityMesh } from "./printabilityMesh";
 import { startPrintabilityWorker, type PrintabilityRun } from "./printabilityWorker";
 

@@ -1,10 +1,19 @@
-import { convertLength, type MeasurementUnit } from "../data/catalog/units";
-import { checkablePart, inspectAssembledPart, inspectPart } from "../renderer/geometry/geometryCheckInput";
-import type { GeometryCheckReply, GeometryCheckRequest, MeshHealth, PartGap } from "../renderer/geometry/geometryCheckProtocol";
-import type { Stage } from "../viewer/stage";
+import { runWorkerTask } from "../loaders/cpu";
+import {
+  createGeometryCheckWorker,
+  checkablePart,
+  inspectAssembledPart,
+  inspectPart,
+  type GeometryCheckReply,
+  type GeometryCheckRequest,
+  type MeshHealth,
+  type PartGap
+} from "../renderer";
+import { convertLength, type MeasurementUnit } from "../data";
+import type { Stage } from "../viewer";
 
 /** @entry Inspect geometry on demand. Each request owns its copied mesh buffers and worker. */
-export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUnit, refreshModel: () => void) {
+export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUnit) {
   const scan = document.querySelector<HTMLButtonElement>("#scanGeometryBtn")!;
   const compare = document.querySelector<HTMLButtonElement>("#checkGapBtn")!;
   const cancel = document.querySelector<HTMLButtonElement>("#cancelGeometryCheck")!;
@@ -19,7 +28,7 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
   const segment = overlay.querySelector("line")!;
   const dots = overlay.querySelectorAll("circle");
   const format = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 6 });
-  let worker: Worker | null = null;
+  let worker: AbortController | null = null;
   let source: string | null = null;
   let results: MeshHealth[] = [];
   let shownPart: number | null = null;
@@ -27,7 +36,7 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
   let pair: { indices: readonly [number, number]; result: PartGap } | null = null;
 
   function note(message: string): void { status.textContent = message; status.hidden = !message; }
-  function stop(): void { worker?.terminate(); worker = null; }
+  function stop(): void { worker?.abort(); worker = null; }
   const selected = () => [...(stage.active?.selectedParts ?? [])].sort((a, b) => a - b);
 
   function render(): void {
@@ -52,7 +61,7 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
     if (shownPart !== part || available !== activeGroups) {
       shownPart = part;
       activeGroups = available;
-      stage.showAutoFaceGroup(-1, []);
+      stage.selection.previewFaceGroup(-1, []);
       groups.replaceChildren(new Option("选择面组", ""), ...(available ?? []).map((faces, i) =>
         new Option(`组 ${i + 1} · ${faces.length} 面`, String(i))));
       groups.parentElement!.hidden = !available?.length;
@@ -76,7 +85,7 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
     if (reading.textContent !== label) reading.textContent = label;
     reading.hidden = !label;
     const points = pair && model && model.explode === 0 && result?.relation === "clear" && result.points.map((localPoint, i) =>
-      stage.locateAnchor({ modelId: model.id, partIndex: pair!.indices[i], localPoint })?.ndc);
+      stage.selection.locateAnchor({ modelId: model.id, partIndex: pair!.indices[i], localPoint })?.ndc);
     if (!points || !points[0] || !points[1]) { overlay.setAttribute("hidden", ""); return; }
     overlay.removeAttribute("hidden");
     const x = (i: 0 | 1) => String((1 + points[i]![0]) * overlay.clientWidth / 2);
@@ -89,9 +98,7 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
 
   function run(request: GeometryCheckRequest, pairIndices?: readonly [number, number]): void {
     stop();
-    let job: Worker;
-    try { job = new Worker(new URL("../renderer/geometry/geometryCheck.worker.ts", import.meta.url), { type: "module" }); }
-    catch { note("无法启动几何检查，可重试"); return; }
+    const job = new AbortController();
     worker = job;
     const finish = (reply: GeometryCheckReply) => {
       if (worker !== job) return;
@@ -103,13 +110,11 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
       } else if (reply.type === "error") note(reply.message);
       render();
     };
-    job.onmessage = ({ data }: MessageEvent<GeometryCheckReply>) => finish(data);
-    const fail = () => finish({ type: "error", message: "几何检查失败，可重试" });
-    job.onerror = fail;
-    job.onmessageerror = fail;
     const buffers = request.meshes.flatMap(mesh => mesh.indices ? [mesh.positions.buffer, mesh.indices.buffer] : [mesh.positions.buffer]);
-    try { job.postMessage(request, buffers); }
-    catch { fail(); }
+    void runWorkerTask<GeometryCheckRequest, GeometryCheckReply, GeometryCheckReply>({
+      create: createGeometryCheckWorker, request, transfer: buffers, signal: job.signal,
+      onMessage: (reply, resolve) => resolve(reply)
+    }).then(finish, () => finish({ type: "error", message: "几何检查失败，可重试" }));
     render();
   }
 
@@ -148,10 +153,9 @@ export function createGeometryChecks(stage: Stage, readUnit: () => MeasurementUn
   issue.onchange = () => {
     if (issue.value === "") return;
     const part = Number(issue.value);
-    stage.selectPart(part);
-    stage.fitToPart(part);
-    refreshModel();
+    stage.parts.select(part);
+    stage.parts.fit(part);
   };
-  groups.onchange = () => stage.showAutoFaceGroup(shownPart ?? -1, groups.value === "" ? [] : activeGroups?.[Number(groups.value)] ?? []);
+  groups.onchange = () => stage.selection.previewFaceGroup(shownPart ?? -1, groups.value === "" ? [] : activeGroups?.[Number(groups.value)] ?? []);
   return { render, renderReading };
 }

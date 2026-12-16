@@ -1,7 +1,11 @@
-import type { ModelHandle, Stage } from "../viewer/stage";
-import { captureInspectionView, restoreInspectionView } from "../viewer/inspectionView";
-import { fingerprintInspectionFiles, readInspectionViews, saveInspectionView, removeInspectionView,
-  type SavedInspectionView } from "../data/lifecycle/inspectionViews";
+import { type ModelHandle, type Stage, captureInspectionView } from "../viewer";
+import {
+  fingerprintInspectionFiles,
+  readInspectionViews,
+  saveInspectionView,
+  removeInspectionView,
+  type SavedInspectionView
+} from "../data";
 
 type ViewSource = { key: string; files: readonly File[]; fingerprint?: Promise<string | null> };
 type ModelViews = { views: SavedInspectionView[]; source?: ViewSource; busy: boolean };
@@ -99,11 +103,11 @@ export function createCameraBookmarks(stage: Stage, onRestore: () => void) {
   select.addEventListener("change", () => render());
   document.getElementById("recallViewBtn")!.addEventListener("click", () => {
     const match = activeEntry();
-    if (match) { restoreInspectionView(stage, match.entry.view); onRestore(); }
+    if (match) { stage.commands.recall(match.entry.view); onRestore(); }
   });
   recallSelection.addEventListener("click", () => {
     const match = activeEntry();
-    if (match) { stage.restoreInspectionSelection(match.entry.view.selected); onRestore(); }
+    if (match) { stage.selection.restore(match.entry.view.selected); onRestore(); }
   });
   document.getElementById("deleteViewBtn")!.addEventListener("click", () => {
     const match = activeEntry();
