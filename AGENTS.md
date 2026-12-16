@@ -27,3 +27,5 @@ For SDK integration, local model inspection and regression commands, see the [vi
   to rendering or input, check WebGPU and inspect console and network errors.
   For startup changes, also check the unavailable-adapter state. Check idle work and resource lifetime when
   changing scheduling or shared geometry.
+- Every Git commit message must append a poem or ci related to the change after
+  the title and necessary body, before generated-by and other commit trailers.
