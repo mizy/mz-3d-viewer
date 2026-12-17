@@ -119,6 +119,60 @@ async function checkGt8Lettering() {
   console.log("✓ GT8 200M lettering stays clean in edge mode with compressed view depth and exact picks");
 }
 
+// A wall behind the camera puts the eye inside the assembly box. The two
+// forward layers must still resolve at the viewport edge and at close range.
+async function checkInterior(scale) {
+  await page.goto(url);
+  await page.waitForFunction(() => window.__mzViewer?.backend === "webgpu");
+  const obj = "mtllib room.mtl\n" + [0, -0.1, 5000].map((z, i) =>
+    `o ${["Front", "Back", "Wall"][i]}\nusemtl ${i ? "red" : "green"}\n` +
+    [[-4000,-3000], [4000,-3000], [4000,3000], [-4000,3000]].map(([x,y]) =>
+      `v ${x * scale} ${y * scale} ${z * scale}\n`).join("") +
+    `f ${1+i*4} ${2+i*4} ${3+i*4} ${4+i*4}\n`).join("");
+  const upload = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  await page.locator("#fileInput").setInputFiles([upload("room.obj", obj),
+    upload("room.mtl", "newmtl green\nKd 0 1 0\nnewmtl red\nKd 1 0 0\n")]);
+  await page.waitForFunction(() => window.__mzViewer.stage.active?.parts.length === 3 && document.querySelector("#progressWrap").hidden);
+  const frames = await page.evaluate(async scale => {
+    const { stage } = window.__mzViewer;
+    stage.setSourceUnit(stage.active.id, "mm");
+    stage.setActiveMaterial("original");
+    stage.setGridVisible(false);
+    stage.setProjection("perspective");
+    stage.setStandardView("front", false);
+    const view = stage.captureCameraView();
+    const rect = stage.renderer.domElement.getBoundingClientRect();
+    const results = [];
+    for (const distance of [3000 * scale, 0.02 * scale]) {
+      view.position.set(0, 0, distance);
+      view.target.set(0, 0, distance - 3000 * scale);
+      stage.restoreCameraView(view);
+      const img = new Image();
+      img.src = await stage.captureNextFrame();
+      await img.decode();
+      const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const { camera } = stage;
+      for (const u of [0.02, 0.5, 0.98]) {
+        const [r, g] = ctx.getImageData(Math.floor(u * img.width), img.height >> 1, 1, 1).data;
+        const hit = await stage.pick(rect.left + u * rect.width, rect.top + rect.height / 2, { exact: true, triangle: true });
+        results.push({ distance, u, r, g, name: hit?.mesh.name, z: hit?.localPoint?.z, triangle: hit?.triangleIndex,
+          inside: stage.active.box.containsPoint(camera.position), reversed: camera.reversedDepth,
+          near: camera.near, far: camera.far, eye: camera.position.z });
+      }
+    }
+    return results;
+  }, scale);
+  for (const f of frames) {
+    assert(f.inside && f.reversed && Math.abs(f.eye - f.distance) < scale * 1e-9 &&
+      f.near > 0 && f.near < f.distance && f.far > f.distance,
+      JSON.stringify(f));
+    assert(f.g > f.r + 40 && f.name === "Front" && Number.isInteger(f.triangle) && Math.abs(f.z) < scale * 0.01,
+      JSON.stringify(f));
+  }
+  console.log(`✓ interior depth and exact picks at scale ${scale}`);
+}
+
 try {
   await page.goto(url);
   await page.waitForFunction(() => window.__mzViewer?.backend === "webgpu");
@@ -179,5 +233,6 @@ try {
     await checkGt8CloseUp(option("gt8"));
     await checkGt8Lettering();
   }
+  for (const scale of [1, 0.0001, 1000]) await checkInterior(scale);
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }

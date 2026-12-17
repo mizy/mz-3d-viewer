@@ -14,7 +14,9 @@ class ViewerRenderer extends THREE.Renderer {
   }
 
   constructor(canvas: HTMLCanvasElement, private readonly pickDevice?: GPUDevice) {
-    const options = { canvas, antialias: true, alpha: false };
+    // Renderer selects float depth attachments and projection; the backend reverses
+    // depth tests and polygon offsets. Keep both in sync for scene and ID passes.
+    const options = { canvas, antialias: true, alpha: false, reversedDepthBuffer: true };
     super(new THREE.WebGPUBackend({ ...options, device: pickDevice }), options);
   }
   override async init(): Promise<this> {

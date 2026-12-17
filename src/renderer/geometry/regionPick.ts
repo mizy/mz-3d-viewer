@@ -48,7 +48,7 @@ export function partsInRegion(parts: readonly RegionPart[], view: ViewQuery, are
   const bottom = 1 - (Math.max(area.y0, area.y1) - viewport.top) / viewport.height * 2;
   camera.updateWorldMatrix(true, false);
   const projection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  const frustum = new THREE.Frustum().setFromProjectionMatrix(projection, camera.coordinateSystem);
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
   const common = [...frustum.planes.slice(4), ...view.planes];
   const p = projection.elements;
   const rectangle = [sidePlane(p, 0, left, 1), sidePlane(p, 0, right, -1), sidePlane(p, 1, bottom, 1), sidePlane(p, 1, top, -1)];

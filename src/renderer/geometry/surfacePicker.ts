@@ -1,6 +1,6 @@
 import type * as THREE from "three/webgpu";
 import { PickScene } from "./pickScene";
-import { PickPass } from "./pickPass";
+import { clonePickCamera, PickPass } from "./pickPass";
 import { resolveSurfaceHit, type SurfaceHit } from "./surfaceHit";
 import { edgeAt } from "./buildEdges";
 export type PickOptions = Readonly<{
@@ -52,7 +52,7 @@ export class SurfacePicker {
     const allowPressPose = !options.snap && !triangle && !faceMode && !edges;
     const keepPoint = options.pointAtPress === true && options.exact === true && allowPressPose;
     if (keepPoint) camera.updateWorldMatrix(true, false);
-    const hitCamera = keepPoint ? camera.clone() : camera;
+    const hitCamera = keepPoint ? clonePickCamera(camera) : camera;
     const sample = await this.pickPass.pick({
       camera, ndcX, ndcY, version, snap: options.snap, triangle,
       pixelRatio: this.view.pixelRatio(),

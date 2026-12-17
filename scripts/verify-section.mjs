@@ -75,7 +75,9 @@ async function selectSectionMode(mode, axis) {
   await openSections();
   if (axis) {
     await page.locator("#sectionToggle").check();
-    for (const name of ["X", "Y", "Z"]) await page.locator(`#section${name}`).setChecked(name === axis);
+    // Clearing the last axis disables sectioning and restores the default X checkbox.
+    await page.locator(`#section${axis}`).check();
+    for (const name of ["X", "Y", "Z"]) if (name !== axis) await page.locator(`#section${name}`).uncheck();
     const offsetId = axis === "X" ? "sectionOffset" : "sectionOffset" + axis;
     await page.locator("#" + offsetId).evaluate(input => {
       input.value = "50";

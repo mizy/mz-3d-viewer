@@ -115,7 +115,7 @@ export class PickPass {
     if (!this.pickScene.prepareDetail(id)) return null;
     const target = this.detailTarget ??= createTarget(1, 1);
     try {
-      const cropped = camera.clone();
+      const cropped = clonePickCamera(camera);
       // Crop clip space to the same drawing-buffer pixel without changing the source camera.
       cropped.projectionMatrix.premultiply(new THREE.Matrix4().set(
         width, 0, 0, -pixelX * width,
@@ -154,6 +154,12 @@ export class PickPass {
       renderer.setRenderTarget(previousTarget);
     }
   }
+}
+
+// Three r186/187 copies the projection but omits its depth convention. Otherwise
+// the renderer rebuilds the projection on first draw, losing the one-pixel crop.
+export function clonePickCamera(camera: THREE.Camera): THREE.Camera {
+  return Object.assign(camera.clone(), { _reversedDepth: camera.reversedDepth });
 }
 
 function matchesCamera(rendered: PickRenderState, camera: THREE.Camera): boolean {

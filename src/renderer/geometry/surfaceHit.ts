@@ -72,7 +72,8 @@ function snapVertex(
 
 /** Intersect the pixel's view-space line with the sampled view Z for either camera projection. */
 function unprojectDepth({ ndcX, ndcY, viewZ }: PickSample, camera: THREE.Camera): THREE.Vector3 {
-  const near = new THREE.Vector3(ndcX, ndcY, 0).applyMatrix4(camera.projectionMatrixInverse);
+  // Start at the near plane to avoid subtracting two far-scale coordinates.
+  const near = new THREE.Vector3(ndcX, ndcY, camera.reversedDepth ? 1 : 0).applyMatrix4(camera.projectionMatrixInverse);
   const inside = new THREE.Vector3(ndcX, ndcY, 0.5).applyMatrix4(camera.projectionMatrixInverse);
   const fraction = (viewZ - near.z) / (inside.z - near.z);
   return near.lerp(inside, fraction).applyMatrix4(camera.matrixWorld);

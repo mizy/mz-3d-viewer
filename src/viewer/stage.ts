@@ -585,7 +585,7 @@ export class Stage {
   projectVisiblePoint(world: THREE.Vector3): THREE.Vector3 | null {
     if (this.clippingGroup.clippingPlanes.some((plane) => plane.distanceToPoint(world) < -1e-7)) return null;
     const point = world.clone().project(this.camera);
-    return point.z >= -1 && point.z <= 1 ? point : null;
+    return point.z >= 0 && point.z <= 1 ? point : null;
   }
 
   setPartVisible(index: number, visible: boolean): void {

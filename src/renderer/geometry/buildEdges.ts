@@ -60,6 +60,10 @@ function requestEdges(worker: Worker, input: EdgeRequest, signal: AbortSignal): 
   });
 }
 
+// Cover rounding differences between line and surface vertex paths on float depth.
+// Keep well below the 64-unit spacing between overlapping CAD layers.
+export const EDGE_DEPTH_UNITS = -8;
+
 /**
  * Fat lines instead of `LineBasicMaterial`.
  *
@@ -78,7 +82,7 @@ export function createEdgeMaterial(width: number, color = EDGE_COLOR): THREE.Lin
   });
   material.polygonOffset = true;
   // A slope-scaled bias can pull recessed edges through a thin cover at oblique angles.
-  material.polygonOffsetUnits = -2;
+  material.polygonOffsetUnits = EDGE_DEPTH_UNITS;
   return material;
 }
 

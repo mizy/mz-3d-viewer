@@ -1,7 +1,7 @@
 import * as THREE from "three/webgpu";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { createEdgeMaterial, edgeSourceMesh, sameEdge, type EdgeHit } from "./buildEdges";
+import { createEdgeMaterial, EDGE_DEPTH_UNITS, edgeSourceMesh, sameEdge, type EdgeHit } from "./buildEdges";
 import { cadLayerDepth } from "./cadLayerDepth";
 
 /** @entry Own the small overlay for one picked edge. It borrows the source line's transform. */
@@ -13,7 +13,7 @@ export class EdgeHighlight {
   constructor(private readonly root: THREE.Object3D, color: number, private readonly width: number) {
     this.material = createEdgeMaterial(width, color);
     this.material.userData.inspectionEdge = true;
-    this.material.polygonOffsetUnits = -4;
+    this.material.polygonOffsetUnits = EDGE_DEPTH_UNITS - 2;
   }
 
   get isVisible(): boolean { return this.line?.visible === true; }
@@ -24,7 +24,7 @@ export class EdgeHighlight {
       this.hit = hit;
       if (hit !== null) {
         const source = edgeSourceMesh(hit.line);
-        const offset = (source ? cadLayerDepth(source) : 0) - 4;
+        const offset = (source ? cadLayerDepth(source) : 0) + EDGE_DEPTH_UNITS - 2;
         if (this.material.polygonOffsetUnits !== offset) {
           this.material.polygonOffsetUnits = offset;
           this.material.needsUpdate = true;
