@@ -210,6 +210,51 @@ async function cancelDuringStream(page, file) {
   console.log("✓ cancelling a visible partial import restores the previous scene");
 }
 
+async function verifyGpuCulling(page) {
+  const counts = await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const batch = stage.viewport.batches.get(stage.active);
+    await stage.setDisplayStyle("solid");
+    stage.setStandardView("front", false);
+    const view = stage.captureCameraView();
+    const counts = [];
+    // Three's counters omit indirect draws. Observe only batches surviving its CPU frustum test.
+    const submitted = new Map();
+    const callbacks = new Map(batch.group.children.map(mesh => [mesh, mesh.onBeforeRender]));
+    for (const mesh of callbacks.keys()) mesh.onBeforeRender = function () {
+      const { indirect, indirectOffset, drawRange } = this.geometry;
+      if (indirect) submitted.set(indirectOffset / 4, drawRange.count);
+    };
+    try {
+      for (const zoom of [1, 6, 1]) {
+        stage.restoreCameraView({ ...view, zoom: view.zoom * zoom });
+        batch.gpuCulling = false;
+        const reference = await stage.captureNextFrame();
+        submitted.clear();
+        batch.gpuCulling = true;
+        if (reference !== await stage.captureNextFrame()) throw Error("GPU culling changed visible pixels");
+        const commands = new Uint32Array(await stage.renderer.getArrayBufferAsync(batch.frustum.commands));
+        let direct = 0, indirect = 0;
+        for (const [word, count] of submitted) {
+          direct += count / 3;
+          indirect += commands[word] / 3;
+        }
+        counts.push({ zoom, direct, indirect });
+      }
+    } finally {
+      for (const [mesh, callback] of callbacks) mesh.onBeforeRender = callback;
+      batch.gpuCulling = false;
+      stage.restoreCameraView(view);
+      await stage.setDisplayStyle("edges");
+    }
+    return counts;
+  });
+  assert.deepEqual(counts[0], counts[2]);
+  assert(counts[0].direct > 0 && counts[0].direct === counts[0].indirect, JSON.stringify(counts));
+  assert(counts[1].indirect > 0 && counts[1].indirect < counts[1].direct, JSON.stringify(counts));
+  console.log("✓ indirect CAD triangles at 1×, 6×, 1× with identical pixels", counts);
+}
+
 async function verifyBatches(page) {
   return page.evaluate(async () => {
     const { stage } = window.__mzViewer;
@@ -595,6 +640,7 @@ try {
     const first = await load(page, file, true);
     assert.equal(first.parts, 96);
     assert(first.parsed && first.chunks > 1);
+    if (process.argv.includes("--gpu-culling")) await verifyGpuCulling(page);
     const result = await verifyBatches(page);
     assert(result.samePixels, "batching preserves the captured opaque surfaces");
     assert(result.batched.drawCalls < result.original.drawCalls / 5);
@@ -640,6 +686,7 @@ try {
     });
     if (shared !== null) assert(shared, "the rendered CAD parts borrow the canonical CPU arrays");
     if (offline) assert(cold.parsed && cold.triangles > 0, "the real STEP parsed from the cached engine while offline");
+    if (process.argv.includes("--gpu-culling")) await verifyGpuCulling(real);
     if (process.argv.includes("--measure-picks")) console.log("Exact picks", await measurePickCost(real));
     if (process.argv.includes("--check-edge-visibility")) await checkEdgeVisibility(real);
     if (process.argv.includes("--member-states")) {

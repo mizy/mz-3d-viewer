@@ -236,7 +236,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Background:** toggle a light background in the workspace when inspecting dark models.
 - **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Shift-click in the viewport or the tree to toggle whole parts in a selection. The tree’s 多选 button also supports touch. Hide, isolate or make the selected parts semi-transparent as a group. Choose 框选 in the parts panel for a window selection. Drag left to right to contain whole parts, or right to left to select geometry that intersects the box. Hold Shift to add or Ctrl/Cmd to invert the hits. Right-click a surface and choose 选择其他部件 to list its front and occluded parts in depth order. Files without an assembly open as a flat list. Rectangle selection uses the active model and respects section planes and part visibility. The panel overlays the canvas without resizing the view.
 - **On-demand rendering:** input, scene changes and incoming geometry request a frame. Inertia and transitions request frames until they settle. While idle, the camera, outline pass and Three renderer clock sleep. A hidden tab or offscreen canvas defers ordinary changes until visible again. An explicit screenshot can wake the renderer for one full-resolution frame, and simultaneous screenshots share it.
-- **Graphics modes:** under 场景设置 → 图形性能, 自动 reduces viewport detail during navigation when the last full frame submits at least 250 draws or 750,000 triangles, or several moving frames run slowly. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, while keeping CAD edge overlays visible. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
+- **Graphics modes:** under 场景设置 → 图形性能, 自动 starts navigation at full resolution and reduces detail only after three consecutive moving frame intervals of at least 28 ms. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, while keeping CAD edge overlays visible. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
 - **Cancellation:** cancelling a CAD import terminates its worker immediately. Edge calculations also run in a worker, share one pending task per model, and stop when the display mode changes.
 - **Parts:** independent mesh roots from the imported hierarchy. A single-mesh STL cannot be split into semantic components. No geometry is modified or guessed apart.
 - **Demo:** “体验装配示例” opens an 11-part local procedural assembly.
@@ -463,7 +463,17 @@ and WebGPU draw calls in the same view.
 Use `--check-edge-visibility` with a real assembly to compare visible CAD segments, screenshots
 and draw calls after hiding and isolating parts. The same option on `verify:performance` compares
 rotation with a part hidden, using the same resolution and camera motion for both draw paths.
-Add `--profile` to report file reading, content hashing, engine startup, STEP parsing, CAD transfer,
+The rotation benchmark reports median CPU submission time (`submitMs`) and median summed GPU render
+pass time per frame (`gpuRenderMs`, null without WebGPU timestamp queries). It reads back timestamps
+after each rotation. CPU and GPU work can overlap.
+
+Use `pnpm verify:large-step --url=http://localhost:8901/ --gpu-culling` to try experimental WebGPU
+frustum culling on the 96-part assembly. The compute pass trims the ends of each intact batch
+and writes one indexed indirect command. The test checks identical pixels at 1×, 6× and 1×,
+counting triangles only in batches submitted after Three's frustum test. Only the test reads
+commands back. This path is off by default. Use the 93 MiB model for the same zoom comparison.
+
+For `verify:large-step`, add `--profile` to report file reading, content hashing, engine startup, STEP parsing, CAD transfer,
 native meshing, typed buffer export, and cache work. Native times require an engine rebuilt from the
 current source. `node --expose-gc scripts/occt/verify.mjs --profile --optimized-only --engine=/path/to/rebuild /path/to/assembly.step`
 reports the same native phases without starting a browser.

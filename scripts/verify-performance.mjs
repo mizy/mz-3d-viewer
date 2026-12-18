@@ -87,7 +87,9 @@ async function compareProfiles() {
     const median = (values) => percentile(values, 0.5);
     const nextFrame = () => new Promise(requestAnimationFrame);
     const results = {};
-    const render = stage.renderer.render;
+    const { backend, render } = stage.renderer;
+    const trackTimestamp = backend.trackTimestamp;
+    const gpuTiming = backend.device.features.has("timestamp-query");
     let submitMs = 0;
     stage.renderer.render = function (scene, camera) {
       const time = performance.now();
@@ -103,6 +105,7 @@ async function compareProfiles() {
         const times = [];
         const frameIntervals = [];
         for (let index = 0; index < 52; index++) {
+          if (index === 12) backend.trackTimestamp = gpuTiming;
           stage.rotateView(0.006, 0.002);
           const frameTime = await nextFrame();
           if (index >= 12) {
@@ -112,21 +115,35 @@ async function compareProfiles() {
           }
           previousFrame = frameTime;
         }
-        const result = results[mode] ??= { frames: [], times: [], frameIntervals: [] };
+        const result = results[mode] ??= { frames: [], times: [], frameIntervals: [], gpuTimes: [] };
+        if (gpuTiming) {
+          // Resolve once after rotation so GPU readback never stalls a sampled frame.
+          await stage.renderer.resolveTimestampsAsync("render");
+          backend.trackTimestamp = false;
+          const totals = new Map();
+          for (const [uid, ms] of backend.timestampQueryPool.render.timestamps) {
+            // Three groups render passes by the :f<frame> suffix.
+            const frame = uid.split(":f").at(-1);
+            totals.set(frame, (totals.get(frame) ?? 0) + ms);
+          }
+          result.gpuTimes.push(...totals.values());
+        }
         result.frames.push(...frames);
         result.times.push(...times);
         result.frameIntervals.push(...frameIntervals);
       }
     } finally {
+      backend.trackTimestamp = trackTimestamp;
       stage.renderer.render = render;
       stage.restoreCameraView(start);
       stage.setGraphicsMode("auto");
     }
-    return Object.fromEntries(Object.entries(results).map(([mode, { frames, times, frameIntervals }]) => [mode, {
+    return Object.fromEntries(Object.entries(results).map(([mode, { frames, times, frameIntervals, gpuTimes }]) => [mode, {
       drawCalls: median(frames.map((frame) => frame.drawCalls)),
       triangles: median(frames.map((frame) => frame.triangles)),
       pixels: frames[0].width * frames[0].height,
       submitMs: Number(median(times).toFixed(2)),
+      gpuRenderMs: gpuTimes.length ? Number(median(gpuTimes).toFixed(2)) : null,
       frameIntervalMedianMs: Number(median(frameIntervals).toFixed(2)),
       frameIntervalP95Ms: Number(percentile(frameIntervals, 0.95).toFixed(2))
     }]));
@@ -266,9 +283,21 @@ try {
     stage.setStandardView("iso", false);
   });
   await page.waitForFunction(() => window.__mzViewer.stage.graphicsFrame.drawCalls >= 250);
-  await page.mouse.move(720, 450);
-  await page.mouse.wheel(0, -130);
-  assert.equal((await movingFrame()).width, 1440, "auto lowers resolution on the first input");
+  const widths = await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const widths = [];
+    // Delay consecutive animation ticks to reproduce pressure even on fast GPUs.
+    for (let i = 0; i < 6; i++) {
+      stage.rotateView(0.006, 0.002);
+      await new Promise(requestAnimationFrame);
+      widths.push(stage.graphicsFrame.width);
+      const until = performance.now() + 35;
+      while (performance.now() < until) { /* simulate a busy main thread */ }
+    }
+    return widths;
+  });
+  assert.deepEqual(widths.slice(0, 3), [2880, 2880, 2880], "large scenes start sharp");
+  assert.equal(widths.at(-1), 1440, "sustained slow frames lower automatic resolution");
   await rest();
   console.log("✓ automatic navigation on 288 mesh instances");
   const assemblyResults = await compareProfiles();

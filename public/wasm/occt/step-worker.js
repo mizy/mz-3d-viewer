@@ -62,11 +62,17 @@ async function fetchEngineOptions() {
   }
   const contentType = response.headers.get("content-type");
   let received = 0;
+  let nextProgressAt = 0;
   const body = response.body.pipeThrough(new TransformStream({
     transform(bytes, controller) {
       received += bytes.byteLength;
-      const size = megabytes(received) + (total > 0 ? " / " + megabytes(total) : "");
-      progress("download", total > 0 ? Math.min(received / total, 0.99) : null, "加载 OpenCascade 引擎 " + size);
+      // Stream every chunk to Wasm, but avoid flooding the UI on fast local reads.
+      const now = performance.now();
+      if (now >= nextProgressAt) {
+        nextProgressAt = now + 50;
+        const size = megabytes(received) + (total > 0 ? " / " + megabytes(total) : "");
+        progress("download", total > 0 ? Math.min(received / total, 0.99) : null, "加载 OpenCascade 引擎 " + size);
+      }
       controller.enqueue(bytes);
     },
     flush() {

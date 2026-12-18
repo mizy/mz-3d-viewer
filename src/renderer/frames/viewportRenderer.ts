@@ -82,6 +82,7 @@ export class ViewportRenderer {
           const material = model.appearance.override?.solid;
           if (model.explode === 0) batch.begin(material ?? null, this.targets,
             model.appearance.outlines.size > 1 ? this.targets : undefined);
+          if (batch.gpuCulling && !this.targets.size) batch.cull(this.gpu, camera);
         }
       }
       if (style === "edges") {

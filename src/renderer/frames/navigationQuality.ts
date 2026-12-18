@@ -1,7 +1,5 @@
 export type GraphicsMode = "auto" | "quality" | "performance";
 
-type DrawLoad = Readonly<{ drawCalls: number; triangles: number }>;
-
 const SETTLE_MS = 180;
 const SLOW_FRAME_MS = 28;
 
@@ -19,17 +17,18 @@ export class NavigationQuality {
 
   constructor(private readonly invalidate: () => void) {}
 
-  update(now: number, moved: boolean, load: DrawLoad): void {
+  update(now: number, moved: boolean): void {
     const elapsed = now - this.lastMotion;
     if (elapsed >= SETTLE_MS) this.reset();
-    if (!moved || this.mode === "quality") return;
+    if (!moved || this.mode === "quality") {
+      if (!this.reduced) this.reset();
+      return;
+    }
 
     this.lastMotion = now;
     this.slowFrames = elapsed >= SLOW_FRAME_MS && elapsed < SETTLE_MS ? this.slowFrames + 1 : 0;
-    // A heavy previous frame helps from the first input. Timing also catches fill-rate and
-    // device bottlenecks. Once reduced, stay there until the gesture and inertia settle.
-    this.reduced ||= this.mode === "performance" || load.drawCalls >= 250 ||
-      load.triangles >= 750_000 || this.slowFrames >= 3;
+    // Only consecutive slow motion frames justify lowering automatic quality.
+    this.reduced ||= this.mode === "performance" || this.slowFrames >= 3;
     if (this.reduced && this.restoreTimer === null) this.scheduleRestore(SETTLE_MS);
   }
 

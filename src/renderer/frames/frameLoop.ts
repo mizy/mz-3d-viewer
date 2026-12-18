@@ -26,7 +26,6 @@ export class FrameLoop {
   fullPixelRatio = 1;
   private movingPixelRatio = 0.75;
   private lastGraphicsFrame: GraphicsFrame | null = null;
-  private fullDrawLoad = { drawCalls: 0, triangles: 0 };
   private lastCamera: FrameCamera | null = null;
   private readonly lastPosition = new THREE.Vector3();
   private readonly lastRotation = new THREE.Quaternion();
@@ -80,18 +79,22 @@ export class FrameLoop {
   private renderFrame(): void {
     const now = performance.now();
     this.host.update(now);
-    if (!this.needsRender && !this.captures.length) return;
+    if (!this.needsRender && !this.captures.length) {
+      if (!this.isNavigationReduced) this.navigationQuality.reset();
+      return;
+    }
     this.needsRender = false;
 
     const moved = this.trackCameraMotion();
-    if (this.host.hasVisibleGeometry()) this.navigationQuality.update(now, moved, this.fullDrawLoad);
+    if (this.host.hasVisibleGeometry()) this.navigationQuality.update(now, moved);
     else this.navigationQuality.reset();
     const requests = this.captures.length ? this.captures.splice(0) : null;
     const reduced = this.isNavigationReduced && !requests;
     const ratio = reduced ? this.movingPixelRatio : this.fullPixelRatio;
     try {
       this.lastGraphicsFrame = this.host.draw(reduced, ratio);
-      if (!reduced) this.fullDrawLoad = this.lastGraphicsFrame;
+      // Check the next animation tick without forcing a draw. Sparse inputs are not slow frames.
+      if (moved && this.graphicsMode === "auto" && !this.isNavigationReduced) this.frames.request();
       this.host.afterDraw();
       if (requests) {
         const dataUrl = this.renderer.domElement.toDataURL("image/png");

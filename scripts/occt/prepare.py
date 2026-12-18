@@ -61,7 +61,7 @@ for name in ("importer.hpp", "importer-xcaf.cpp"):
     path = source / name
     path.write_text(path.read_text())  # Normalize the upstream CRLF before applying the patch.
 for name in ("large-step.patch", "assembly-labels.patch", "step-lexer.patch", "planar-pcurve.patch", "surface-colors.patch",
-             "assembly-tree.patch", "lazy-edge-rebuild.patch"):
+             "assembly-tree.patch", "lazy-shape-rebuild.patch"):
     patch = Path(__file__).resolve().with_name(name)
     subprocess.run(["patch", "--batch", "-p1", "-i", str(patch)], cwd=upstream, check=True)
 

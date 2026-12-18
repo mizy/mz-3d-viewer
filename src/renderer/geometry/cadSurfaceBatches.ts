@@ -1,4 +1,5 @@
 import type { CadBatchBuffers } from "../../data";
+import { createCadFrustum } from "./cadFrustum";
 import type { MeshOutline } from "./appearance";
 import { createCadFaceMaterial } from "./materials";
 import * as THREE from "three/webgpu";
@@ -57,6 +58,8 @@ function setMembers({ packed, offsets }: Batch, draw: MemberDraw, mask: number):
 
 /** @entry Draw unchanged CAD surfaces together and keep exact per-part materials for inspection. */
 export class CadSurfaceBatches {
+  gpuCulling = false;
+  private frustum?: ReturnType<typeof createCadFrustum>;
   readonly group = new THREE.Group();
   private readonly vertexMaterial = createCadFaceMaterial([1, 1, 1]);
   private readonly batches: Batch[] = [];
@@ -71,6 +74,8 @@ export class CadSurfaceBatches {
   }
 
   append(source: readonly THREE.Mesh[], buffers: readonly CadBatchBuffers[]): void {
+    this.frustum?.dispose();
+    this.frustum = undefined;
     for (const { position, normal, index, bounds, members } of buffers) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
@@ -162,13 +167,27 @@ export class CadSurfaceBatches {
     return { surface, index, mask: 0 };
   }
 
+  cull(renderer: THREE.WebGPURenderer, camera: THREE.Camera): void {
+    if (!this.group.visible || !this.batches.length) return;
+    this.frustum ??= createCadFrustum(this.batches);
+    this.frustum.update(renderer, camera, this.root);
+    for (const [slot, batch] of this.batches.entries()) {
+      // Partial membership can change the index layout. Keep its ordinary draw.
+      if (batch.surface.visible && batch.mask === (0xffffffff >>> (32 - batch.parts.length))) {
+        this.frustum.bind(batch.surface.geometry, slot);
+      }
+    }
+  }
+
   end(): void {
+    if (this.frustum) for (const batch of this.batches) batch.surface.geometry.setIndirect(null);
     this.group.visible = false;
     for (const part of this.coveredParts) part.visible = true;
     this.coveredParts.length = 0;
   }
 
   dispose(): void {
+    this.frustum?.dispose();
     for (const { surface, selected } of this.batches) {
       surface.geometry.dispose();
       selected?.surface.geometry.dispose();
