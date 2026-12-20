@@ -60,7 +60,7 @@ for (const entry of entries) {
   const info = await stat(path.join(out, entry));
   if (info.isFile()) bytes += info.size;
 }
-const missing = ["data.js", "types/lib/data.d.ts", "index.js", "index.js.map", "types/lib/index.d.ts", "LICENSE.three.txt", ...OCCT_FILES.map((file) => path.join("occt", file))]
+const missing = ["data.js", "types/lib/data.d.ts", "index.js", "index.js.map", "types/lib/index.d.ts", "renderer.js", "types/lib/renderer.d.ts", "LICENSE.three.txt", ...OCCT_FILES.map((file) => path.join("occt", file))]
   .filter((file) => !entries.includes(file.replaceAll("\\", "/")));
 if (missing.length > 0) {
   throw new Error(`产物缺少：${missing.join(", ")}`);

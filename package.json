@@ -73,6 +73,10 @@
       "types": "./dist-lib/types/lib/data.d.ts",
       "import": "./dist-lib/data.js"
     },
+    "./renderer": {
+      "types": "./dist-lib/types/lib/renderer.d.ts",
+      "import": "./dist-lib/renderer.js"
+    },
     "./occt/*": "./dist-lib/occt/*",
     "./package.json": "./package.json"
   },

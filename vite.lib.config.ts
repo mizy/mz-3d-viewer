@@ -23,7 +23,7 @@ export default defineConfig({
     minify: false,
     sourcemap: true,
     lib: {
-      entry: { index: "src/lib/index.ts", data: "src/lib/data.ts" },
+      entry: { index: "src/lib/index.ts", data: "src/lib/data.ts", renderer: "src/lib/renderer.ts" },
       formats: ["es"],
       fileName: (_format, name) => `${name}.js`
     },

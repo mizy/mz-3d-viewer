@@ -6,7 +6,7 @@
  * wasm are the three files next to this module (`occt/`). Nothing is uploaded anywhere.
  */
 export { configureCadAssets, type CadAssetOptions } from "../loaders/cpu";
-export { WebGPUUnavailableError } from "../renderer";
+export { createRenderer, WebGPUUnavailableError } from "../renderer";
 export { ACCEPTED_EXTENSIONS, detectFormat } from "../loaders/cpu";
 export { CAD_QUALITY_PRESETS, type CadQuality } from "../loaders/cpu";
 export type { LoadProgress, ModelFormat, ParsedModel, ProgressReporter } from "../loaders";
