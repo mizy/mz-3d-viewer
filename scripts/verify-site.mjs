@@ -325,6 +325,16 @@ check("3MF 声明的单位折算为毫米",
   mfInchSummary.models[0]?.sizeMm.every((millimetres) => Math.abs(millimetres - 508) < 1) && mfInchToast.includes("×25.4"),
   `sizeMm=${mfInchSummary.models[0]?.sizeMm.join(" × ")} toast=${mfInchToast.slice(0, 70)}`);
 
+// Same coordinates, two representation units, both with auxiliary SI declarations.
+check("STEP 英寸按表示上下文换算为毫米", Math.abs(stepSummary.models[0]?.sizeMm[0] - 7) < 0.001);
+const metreFile = path.join(tempDir, "metre.step");
+await writeFile(metreFile, (await readFile(sample.step, "utf8"))
+  .replace("CONVERSION_BASED_UNIT('inch',#155)", "CONVERSION_BASED_UNIT('METRE',#155)")
+  .replace("LENGTH_MEASURE(25.4),#153", "LENGTH_MEASURE(1.0),#154"));
+await boot();
+const metreSummary = await loadSample([metreFile]);
+check("STEP 显式 METRE 换算为毫米", Math.abs(metreSummary.models[0]?.sizeMm[0] - 7000 / 25.4) < 0.001);
+
 await boot();
 const igesSummary = await loadSample([sample.iges]);
 check("IGES 加载", igesSummary.models[0]?.format === "iges" && igesSummary.models[0]?.triangles > 0, `tri=${igesSummary.models[0]?.triangles}`);
