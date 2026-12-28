@@ -38,7 +38,7 @@ type ToastKind = "info" | "warn" | "error";
 
 const UNIT_LABEL: Record<MeasurementUnit, string> = { mm: "mm", cm: "cm", m: "m", in: "in" };
 export type AppHandle = {
-  /** Called by the PWA layer as the OpenCascade engine download progresses. */
+  /** Called by the PWA layer as the Prism engine download progresses. */
   setCadEngineState: (state: CadEngineWarmState) => void;
   openFiles: (files: File[]) => Promise<void>;
   reportFileOpenError: (error: unknown) => void;
@@ -106,7 +106,7 @@ export function createApp(stage: Stage): AppHandle {
     renderModelList();
     renderStats();
   });
-  fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
+  fileInput.accept = ACCEPTED_EXTENSIONS.filter(ext => ext !== ".brep").join(",");
   const printability = createPrintability(stage, toast);
 
   const pressure = createPressureLegend(() => {
@@ -177,8 +177,7 @@ export function createApp(stage: Stage): AppHandle {
     progressWrap.hidden = false;
     progressLabel.textContent = label;
     cancelBtn.hidden = !cancellable;
-    // A null ratio means the work is alive but refuses to be measured (OCCT tessellation runs
-    // as one blocking wasm call). Sweep the bar instead of parking a fake percentage on it.
+    // Sweep the bar during stages without a known total.
     const indeterminate = ratio === null;
     progressBar.classList.toggle("is-indeterminate", indeterminate);
     progressBar.style.width = indeterminate ? "" : `${Math.round(ratio * 100)}%`;

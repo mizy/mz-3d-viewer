@@ -275,7 +275,7 @@ await boot();
 const stepSummary = await loadSample([sample.step]);
 const stepFrame = await signature();
 const stepDiff = diffRatio(stepFrame, await baselineFrame());
-check("STEP 加载并渲染（OpenCascade wasm）", stepSummary.models[0]?.format === "step" && stepSummary.models[0]?.triangles > 100 && stepDiff > 0.02,
+check("STEP 加载并渲染（Prism wasm）", stepSummary.models[0]?.format === "step" && stepSummary.models[0]?.triangles > 100 && stepDiff > 0.02,
   `tri=${stepSummary.models[0]?.triangles} 模型占画面 ${(stepDiff * 100).toFixed(1)}%`);
 
 await openTool(page, "#materialBtn");
@@ -331,7 +331,8 @@ check("IGES 加载", igesSummary.models[0]?.format === "iges" && igesSummary.mod
 
 await boot();
 const brepSummary = await loadSample([sample.brep]);
-check("BREP 加载", brepSummary.models[0]?.format === "brep" && brepSummary.models[0]?.triangles > 0, `tri=${brepSummary.models[0]?.triangles}`);
+check("独立 BREP 给出明确提示，不把空场景当成功", brepSummary.models.length === 0 &&
+  (await page.innerText("#toast")).includes("暂不支持独立 BREP"));
 
 await boot();
 const multiSummary = await loadSample([sample.stl, sample.glb]);
@@ -530,7 +531,7 @@ const swState = await page.evaluate(async () => {
     shellCache: shell,
     entries: keys.length,
     hasHashedShell: unhashed.length === 0 && keys.some((key) => /assets\/index\.[\w-]+\.js$/.test(key)),
-    hasWorker: keys.some((key) => key.endsWith("/wasm/occt/step-worker.js")),
+    hasWorker: keys.some((key) => key.endsWith("/wasm/prism/step-worker.js")),
     hasIcons: keys.some((key) => key.endsWith("/icons/icon-512.png")),
     names
   };
@@ -566,12 +567,12 @@ const cadCached = await page.evaluate(async () => {
   return sizes;
 });
 const localEngineSizes = {
-  "occt-import-js.js": (await stat(path.join(root, "dist", "wasm", "occt", "occt-import-js.js"))).size,
-  "occt-import-js.wasm": (await stat(path.join(root, "dist", "wasm", "occt", "occt-import-js.wasm"))).size
+  "kernel.js": (await stat(path.join(root, "dist", "wasm", "prism", "kernel.js"))).size,
+  "prism.wasm": (await stat(path.join(root, "dist", "wasm", "prism", "prism.wasm"))).size
 };
-check("OpenCascade 引擎完整进 SW 缓存（字节数与构建产物逐一对齐）",
-  cadReady === true && cadCached["occt-import-js.wasm"] === localEngineSizes["occt-import-js.wasm"] && cadCached["occt-import-js.js"] === localEngineSizes["occt-import-js.js"],
-  `状态=${await page.evaluate(() => window.__mzViewer.cadEngine().status)} wasm ${cadCached["occt-import-js.wasm"] ?? "缺失"}/${localEngineSizes["occt-import-js.wasm"]} js ${cadCached["occt-import-js.js"] ?? "缺失"}/${localEngineSizes["occt-import-js.js"]}`);
+check("Prism 引擎完整进 SW 缓存（字节数与构建产物逐一对齐）",
+  cadReady === true && cadCached["prism.wasm"] === localEngineSizes["prism.wasm"] && cadCached["kernel.js"] === localEngineSizes["kernel.js"],
+  `状态=${await page.evaluate(() => window.__mzViewer.cadEngine().status)} wasm ${cadCached["prism.wasm"] ?? "缺失"}/${localEngineSizes["prism.wasm"]} js ${cadCached["kernel.js"] ?? "缺失"}/${localEngineSizes["kernel.js"]}`);
 
 // ---------------------------------------------------------------- 5. offline
 

@@ -1,7 +1,7 @@
 import { assetUrl } from "./assetBase";
 
-/** Files the STEP/IGES/BREP worker needs before it can parse anything offline. */
-export const CAD_ENGINE_FILES = ["wasm/occt/occt-import-js.js", "wasm/occt/occt-import-js.wasm"];
+/** Files the STEP/IGES worker needs before it can parse anything offline. */
+export const CAD_ENGINE_FILES = ["wasm/prism/kernel.js", "wasm/prism/prism.wasm"];
 
 export type CadEngineWarmState = {
   status: "idle" | "warming" | "ready" | "failed";
@@ -25,7 +25,7 @@ export function describeWarmState(state: CadEngineWarmState): string {
 }
 
 /**
- * Makes sure the OpenCascade engine is in the service worker cache, so STEP/IGES/BREP also
+ * Makes sure the Prism engine is in the service worker cache, so STEP/IGES also
  * work offline later.
  *
  * Two things this deliberately does differently from the obvious implementation:

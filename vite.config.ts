@@ -7,9 +7,9 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: "./",
   define: {
-    "import.meta.env.MZ_CAD_REVISION": JSON.stringify(["occt-import-js.wasm", "occt-import-js.js", "step-worker.js",
+    "import.meta.env.MZ_CAD_REVISION": JSON.stringify(["prism.wasm", "kernel.js", "step-worker.js",
       "cad-batches.js", "cad-disk-cache.js"].reduce((hash, name) =>
-        hash.update(readFileSync(new URL("./public/wasm/occt/" + name, import.meta.url))), createHash("sha256")).digest("hex"))
+        hash.update(readFileSync(new URL("./public/wasm/prism/" + name, import.meta.url))), createHash("sha256")).digest("hex"))
   },
   // The edge worker imports the core build; discover it before the first mode switch.
   optimizeDeps: { include: ["three"] },

@@ -15,7 +15,7 @@ function must<T extends HTMLElement>(id: string): T {
 
 const canvas = must<HTMLCanvasElement>("view");
 canvas.dataset["assetBase"] = assetBase;
-configureCadAssets({ baseUrl: `${assetBase}wasm/occt/` });
+configureCadAssets({ baseUrl: `${assetBase}wasm/prism/`, prism: true });
 
 try {
   const renderer = await createRenderer(canvas);

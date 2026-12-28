@@ -417,7 +417,7 @@ async function checkDiskRecovery(context, file) {
   let page = await openPage(context);
   async function replaceCache(abort) {
     await page.evaluate(async abort => {
-      const scope = encodeURIComponent(new URL("wasm/occt/", location.href).pathname);
+      const scope = encodeURIComponent(new URL("wasm/prism/", location.href).pathname);
       const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("mz-step-" + scope);
       const handle = await directory.getFileHandle("latest.bin");
       const original = await handle.getFile();
@@ -737,7 +737,7 @@ try {
       real = await openPage(context);
       fromDisk = await load(real, model, true);
       fromDisk.cacheBytes = await real.evaluate(async () => {
-        const scope = encodeURIComponent(new URL("wasm/occt/", location.href).pathname);
+        const scope = encodeURIComponent(new URL("wasm/prism/", location.href).pathname);
         const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("mz-step-" + scope);
         return (await (await dir.getFileHandle("latest.bin")).getFile()).size;
       });

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const out = path.join(root, "dist-lib");
-const occtSource = path.join(root, "public", "wasm", "occt");
+const occtSource = path.join(root, "scripts", "occt", "runtime");
 const OCCT_FILES = [
   "step-worker.js",
   "cad-batches.js",
@@ -45,7 +45,8 @@ await cp(path.join(root, "public", "licenses"), path.join(out, "licenses"), { re
 await mkdir(occtOut, { recursive: true });
 await cp(path.join(root, "node_modules", "three", "LICENSE"), path.join(out, "LICENSE.three.txt"));
 for (const file of OCCT_FILES) {
-  await cp(path.join(occtSource, file), path.join(occtOut, file));
+  const source = file.startsWith("cad-") ? path.join(root, "public", "wasm", "prism") : occtSource;
+  await cp(path.join(source, file), path.join(occtOut, file));
 }
 await mkdir(path.join(occtOut, "source"), { recursive: true });
 for (const file of ["build.sh", "prepare.py", "prepare-threads.py", "viewer-export.hpp", "viewer-profile.hpp",

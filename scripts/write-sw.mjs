@@ -11,7 +11,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, "dist");
 
 /** Wasm and its glue are cached separately from the app shell. */
-const CAD_ENGINE_PATHS = ["wasm/occt/occt-import-js.js", "wasm/occt/occt-import-js.wasm"];
+const CAD_ENGINE_PATHS = ["wasm/prism/kernel.js", "wasm/prism/prism.wasm"];
 
 async function listFiles(dir, prefix = "") {
   const entries = await readdir(dir, { withFileTypes: true });

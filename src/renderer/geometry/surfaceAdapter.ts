@@ -64,7 +64,7 @@ async function buildGroup(meshes: readonly SurfacePart[], signal: AbortSignal, f
       if (mesh !== null) group.add(mesh);
     }
     if (group.children.length === 0) {
-      throw new Error("OpenCascade 没有产出任何网格（文件可能不是实体/曲面模型）");
+      throw new Error("CAD 没有产出任何网格（文件可能不是实体/曲面模型）");
     }
     return group;
   } catch (error) {

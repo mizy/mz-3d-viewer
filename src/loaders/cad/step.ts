@@ -9,9 +9,9 @@ import {
   type CadBatchBuffers
 } from "../../data";
 import type { ProgressReporter } from "../files/progress";
-import { cadAssetUrl } from "./cadAssets";
+import { cadAssetUrl, prismEnabled } from "./cadAssets";
 
-/** OpenCascade tessellation quality. Coarser settings are what keeps big assemblies usable. */
+/** CAD tessellation quality. Coarser settings are what keeps big assemblies usable. */
 export const CAD_QUALITY_PRESETS = {
   fast: { label: "快速（大装配体）", linearDeflectionType: "absolute_value", linearDeflection: 1, angularDeflection: 1 },
   standard: { label: "标准", linearDeflectionType: "absolute_value", linearDeflection: 0.2, angularDeflection: 0.5 },
@@ -56,7 +56,7 @@ export async function readCadSurface(request: CadRequest): Promise<{ data: Surfa
     if (chunk.length) request.onParts?.(data, chunk, batches);
   });
   request.signal.throwIfAborted();
-  if (!buffers.meshes.length) throw new Error("OpenCascade 没有产出任何网格（文件可能不是实体/曲面模型）");
+  if (!buffers.meshes.length) throw new Error("CAD 没有产出任何网格（文件可能不是实体/曲面模型）");
   data.parts = buffers.meshes;
   data.warnings = collectEngineWarnings(buffers.logs);
   return { data, batches: buffers.batches };
@@ -66,6 +66,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
   append: (meshes: SurfacePart[], batches: CadBatchBuffers[]) => void): Promise<CadBuffers> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
+    const indexName = prismEnabled ? `mz-prism-${crypto.randomUUID()}` : undefined;
     const worker = new Worker(cadAssetUrl("step-worker.js"));
     const logs: string[] = [];
     let ticker: number | null = null;
@@ -84,6 +85,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
       stopTicker();
       signal.removeEventListener("abort", cancel);
       worker.terminate();
+      if (indexName) void releaseIndex(indexName);
       run();
     }
 
@@ -99,6 +101,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
         for (const batch of data.batches) packed.push({ ...batch, members: batch.members.map((i) => i + offset) });
         try {
           append(data.meshes, data.batches);
+          if (indexName) worker.postMessage({ type: "next" });
           stopTicker();
           report({ ratio: null, label: `已生成 ${streamed.length} 个部件…` });
         } catch (error) {
@@ -115,7 +118,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
         logs.push(data.text);
       } else if (data.type === "fingerprint") {
         rememberFileFingerprint(file, data.fingerprint);
-        cacheKey = `${quality}:${data.fingerprint}`;
+        cacheKey = `${format}:${quality}:${data.fingerprint}`;
         const buffers = cachedStep(cacheKey);
         if (buffers) {
           report({ ratio: 1, label: "从本页缓存恢复网格" });
@@ -145,14 +148,26 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
       const params = format === "brep" ? CAD_QUALITY_PRESETS[quality] :
         { ...CAD_QUALITY_PRESETS[quality], linearUnit: "millimeter" };
       const streamParts = !!onParts && forViewer && format === "step" && file.size >= 64 * 1024 * 1024;
-      worker.postMessage({ file, format, params, forViewer, streamParts, cacheRevision: import.meta.env.MZ_CAD_REVISION });
+      worker.postMessage({ file, format, indexName, params, forViewer, streamParts, cacheRevision: import.meta.env.MZ_CAD_REVISION });
     } catch (error) {
       finish(() => reject(error));
     }
   });
 }
 
-/** OCCT complains about recoverable import problems on stderr; surface the first few. */
+// Cancellation can race the nested worker closing its synchronous OPFS handle.
+async function releaseIndex(name: string): Promise<void> {
+  try {
+    const root = await navigator.storage.getDirectory();
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try { await root.removeEntry(name); return; }
+      catch (error) {
+        if (error instanceof DOMException && error.name === "NotFoundError") return;
+        await new Promise(resolve => setTimeout(resolve, 20 * 2 ** attempt));
+      }
+    }
+  } catch { /* Storage may be disabled. */ }
+}
 function collectEngineWarnings(logs: string[]): string[] {
   const unique = [...new Set(logs.map((line) => line.trim()).filter((line) => line.length > 0))];
   const warnings = unique.slice(0, 3).map((line) => `CAD 引擎提示：${line}`);

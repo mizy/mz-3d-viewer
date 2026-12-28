@@ -10,7 +10,7 @@ export type ViewerTestHooks = {
   printability: () => PrintabilityReport | null;
   /** Runs the same extraction + worker path as the 打印检查 panel. */
   runPrintability: () => Promise<PrintabilityReport | null>;
-  /** Offline-readiness of the STEP/IGES/BREP engine, as reported by the warm-up. */
+  /** Offline-readiness of the STEP/IGES engine, as reported by the warm-up. */
   cadEngine: () => CadEngineWarmState;
   /** Same path the sidebar select takes, minus the toast. */
   setController: (kind: ControllerKind) => void;

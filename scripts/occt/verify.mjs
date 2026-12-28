@@ -13,7 +13,7 @@ const paths = args.filter((arg) => !arg.startsWith("--"));
 const files = paths.length ? paths : [sample("step/cube-10x10.stp"), sample("step/conical-surface.step"),
   sample("step-sample.stp"), sample("iges/cube-10x10.igs"), sample("brep/as1_pe_203.brep")];
 const directory = option("engine") ??
-  new URL("../../public/wasm/occt", import.meta.url).pathname;
+  new URL("./runtime", import.meta.url).pathname;
 const referenceDirectory = option("reference-engine");
 const profile = args.includes("--profile");
 const temp = await mkdtemp(join(tmpdir(), "mz-test-occt-"));

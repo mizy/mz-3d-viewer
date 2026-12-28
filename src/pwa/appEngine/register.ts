@@ -33,7 +33,7 @@ export function registerServiceWorker(onCadEngineState: (state: CadEngineWarmSta
       .register(assetUrl("sw.js"), { scope: "./" })
       .then(async () => {
         await navigator.serviceWorker.ready;
-        // Warm the OpenCascade engine so STEP files also work offline. Deliberately not
+        // Warm the Prism engine so STEP files also work offline. Deliberately not
         // awaited: the app must be usable while the engine downloads in the background.
         void warmCadEngine(onCadEngineState);
       })
