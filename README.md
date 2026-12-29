@@ -382,7 +382,7 @@ acceptance tests and local diagnostics.
 
 ## Verification
 
-The Linux browser jobs run Chrome with SwiftShader for both WebGPU and ANGLE.
+The macOS browser jobs run Chrome with SwiftShader for both WebGPU and ANGLE.
 To reproduce their software rendering setup locally, run `MZ_SWIFTSHADER=1 pnpm verify --headless`
 or `MZ_SWIFTSHADER=1 pnpm verify:package` after the corresponding build.
 

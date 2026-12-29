@@ -20,7 +20,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   check:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
+    env:
+      MZ_SWIFTSHADER: "1"
     outputs:
       version: ${{ steps.package.outputs.version }}
     steps:

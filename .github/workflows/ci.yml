@@ -31,7 +31,9 @@ jobs:
       - run: pnpm typecheck
 
   browser:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
+    env:
+      MZ_SWIFTSHADER: "1"
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
