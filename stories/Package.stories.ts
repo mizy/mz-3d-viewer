@@ -54,7 +54,7 @@ export const PublicExports: Story = {
         ["detectFormat", "文件名 → 格式或 null"],
         ["ACCEPTED_EXTENSIONS", "全部支持的扩展名"],
         ["CAD_QUALITY_PRESETS", "fast / standard / fine"],
-        ["configureCadAssets", "切换 OCCT worker/wasm 的位置"],
+        ["configureCadAssets", "切换 Prism worker/wasm 的位置"],
         ["createModelViewer", "canvas → 可嵌入的 viewer"]
       ]
     ));
@@ -143,7 +143,7 @@ function addParsedModel(
 
 /** Point the worker at a different directory; an invalid base surfaces the load error. */
 export const ConfigureCadAssets: Story = {
-  args: { baseUrl: "/occt/" },
+  args: { baseUrl: "/prism/" },
   parameters: { controls: { include: ["baseUrl"] } },
   render: (args) => {
     const { root, body } = useMemo(() => panel("configureCadAssets"), []);
@@ -162,11 +162,11 @@ export const ConfigureCadAssets: Story = {
           if (!signal.aborted) body.textContent = `baseUrl=${args.baseUrl}\n失败：${errorMessage(error)}`;
         })
         .finally(() => {
-          if (!signal.aborted) configureCadAssets({ baseUrl: "/occt/" });
+          if (!signal.aborted) configureCadAssets({ baseUrl: "/prism/" });
         });
       return () => {
         controller.abort();
-        configureCadAssets({ baseUrl: "/occt/" });
+        configureCadAssets({ baseUrl: "/prism/" });
       };
     }, [args.baseUrl]);
     return root;

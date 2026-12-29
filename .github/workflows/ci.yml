@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -66,6 +67,15 @@ jobs:
       - name: Built-site acceptance
         run: pnpm verify --headless
         timeout-minutes: 8
+      - name: Geometry reuse, streaming and teardown
+        run: pnpm verify:geometry http://127.0.0.1:8901/
+        timeout-minutes: 4
+      - name: WebGPU volume depth and reconstruction
+        run: pnpm verify:rendering http://127.0.0.1:8901/
+        timeout-minutes: 4
+      - name: Volume and Gaussian controls
+        run: pnpm verify:volume http://127.0.0.1:8901/
+        timeout-minutes: 4
       - name: Section contours and caps
         run: pnpm verify:section --url=http://127.0.0.1:8901/
         timeout-minutes: 4

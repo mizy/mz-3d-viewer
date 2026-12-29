@@ -98,6 +98,21 @@ try {
   await page.locator("#pressureDemoBtn").click();
   await page.waitForFunction(() => !document.querySelector("#pressureLegend").hidden);
   await front();
+  await page.evaluate(() => {
+    const { stage } = window.__mzViewer;
+    const renderer = stage.renderer;
+    const { toneMapping, render } = renderer;
+    const failure = Error("Simulated display failure");
+    let scientific = false;
+    renderer.render = () => {
+      scientific = renderer.toneMapping !== toneMapping;
+      throw failure;
+    };
+    try { stage.drawFrame(false, renderer.getPixelRatio()); }
+    catch (error) { if (error !== failure) throw error; }
+    finally { renderer.render = render; }
+    if (!scientific || renderer.toneMapping !== toneMapping) throw Error("Scientific tone mapping leaked");
+  });
   assert.equal(await page.locator("#pressureLow").textContent(), "0");
   assert.equal(await page.locator("#pressureHigh").textContent(), "200");
   await probe(-4, 1, 85);

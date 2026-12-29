@@ -10,7 +10,7 @@ description: Use MZ 3D Viewer to inspect local CAD or pressure files, embed the 
 | Task | Entry point | What to return or observe |
 | --- | --- | --- |
 | Inspect a user's model visually | Open the local file in the viewer. Drop an OBJ or glTF and its companion files together. Use Parts to isolate a component, or Measure for a distance or angle. | Report the model, source unit and selected entity. For an STL with unknown units, ask for the scale before reporting physical dimensions. |
-| Read geometry or probe pressure | Import `readSurfaceData` and `probePressure` from `@mizy/mz-3d-viewer/data` in a browser. Pass a local `File`. | The CPU reader accepts STL, STEP, IGES, BREP and ASCII triangular pressure VTP. It returns part-local arrays, units and warnings and works without Three or a GPU adapter. |
+| Read geometry or probe pressure | Import `readSurfaceData` and `probePressure` from `@mizy/mz-3d-viewer/data` in a browser. Pass a local `File`. | The CPU reader accepts STL, STEP, IGES and ASCII triangular pressure VTP. It returns part-local arrays, units and warnings and works without Three or a GPU adapter. |
 | Embed a viewer or populate a Three scene | Import `createModelViewer` or `parseModel` from `@mizy/mz-3d-viewer`. Supply sibling assets through `viewer.load(files)` or the parser's `companions` option. | Keep the returned viewer for subsequent loads and call `dispose()` on unmount. A custom scene takes ownership of the parsed render resources. |
 | Change the viewer | In the source checkout read `AGENTS.md` and `docs/architecture.md`. Trace the app from `src/main.ts` or the SDK from `src/lib/`. | Use the relevant browser check below and report what happened with the actual file. |
 
@@ -22,7 +22,7 @@ In the web app, use Scene Settings → 保存截图 for a pressure PNG with its 
 
 For a screenshot of an embedded viewer, await `viewer.stage.captureNextFrame()` for a full-resolution PNG data URL. The pressure legend is a separate DOM element. Record its range, unit and probe value with the image when reporting a pressure result.
 
-The SDK resolves OpenCascade from its packaged `dist-lib/occt/`. If the consuming bundler relocates the JavaScript, serve the entire `occt/` directory locally and call `configureCadAssets({ baseUrl })` before the first CAD read. Preserve the typed arrays returned by the CPU reader as read-only. [SDK usage](https://github.com/mizy/mz-3d-viewer#use-it-as-a-package)
+The SDK resolves Prism from its packaged `dist-lib/prism/`. If the consuming bundler relocates the JavaScript, serve the entire `prism/` directory locally and call `configureCadAssets({ baseUrl })` before the first CAD read. Preserve the typed arrays returned by the CPU reader as read-only. [SDK usage](https://github.com/mizy/mz-3d-viewer#use-it-as-a-package)
 
 ## Verify in the viewer source checkout
 

@@ -1,14 +1,22 @@
+import { functionBudgets } from "./function-budgets.mjs";
 import { posix as path } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
 
 export const groups = {
   loaders: ["cad", "results", "mesh", "files"],
-  data: ["catalog", "arrays", "lifecycle"],
+  data: ["catalog", "arrays", "lifecycle", "geometry"],
   renderer: ["geometry", "fields", "frames"],
   interaction: ["navigation", "picking", "inspection"],
   postprocessing: ["fields", "derivedGeometry", "presentation"],
   pwa: ["appEngine", "preferences"]
 };
+// Reserved responsibilities are checked as soon as a file appears. No placeholder modules required.
+const reserved = {
+  data: ["contracts"],
+  postprocessing: ["compute"],
+  renderer: ["compute", "volume"]
+};
+
 const dependencies = {
   loaders: ["data", "postprocessing"], // The VTP worker can prepare display arrays before transfer.
   data: [],
@@ -53,6 +61,10 @@ function isStageReceiver(node) {
 
 function allowsPackage(file, specifier) {
   const [domain, group, leaf] = file.split("/");
+  if (specifier === "meshoptimizer/encoder") return file === "renderer/geometry/indexOrder.worker.ts";
+  if (specifier === "meshoptimizer/simplifier") {
+    return file === "renderer/geometry/meshlets.worker.ts" || file === "renderer/geometry/page.worker.ts";
+  }
   if (specifier === "saxes") return domain === "loaders" && group === "results";
   if (specifier === "three-mesh-bvh") return file === "renderer/geometry/partGap.ts";
   if (!/^three(?:\/|$)/.test(specifier)) return false;
@@ -62,12 +74,76 @@ function allowsPackage(file, specifier) {
       ["obj.ts", "gltf.ts", "three-mf.ts", "companions.ts", "types.ts"].includes(leaf);
 }
 
+// Frame selection is pure. Only the viewport wires concrete passes into the executor.
+function allowsFrameImport(file, specifier, node) {
+  const types = node.type === "ImportDeclaration" && node.importKind === "type";
+  const target = specifier.startsWith(".")
+    ? path.join(path.dirname(file), specifier).split(/[?#]/)[0].replace(/\.[jt]s$/, "")
+    : specifier;
+  if (file === "renderer/frames/frameBudget.ts") return false;
+  if (file === "renderer/frames/framePlan.ts") {
+    if (target === "data") return types && node.specifiers.every(item => item.imported?.name === "VolumeMethod");
+    return target === "renderer/frames/frameBudget" || types && target === "renderer/geometry/appearance";
+  }
+  if (target === "renderer/frames/frameBudget") {
+    if (["renderer/frames/frameLoop.ts", "renderer/frames/navigationQuality.ts"].includes(file)) return true;
+    if (file === "renderer/index.ts") return node.exportKind === "type";
+    if (file === "renderer/frames/geometryPass.ts") {
+      return node.type === "ImportDeclaration" && node.specifiers.every(item =>
+        item.importKind === "type" || item.imported?.name === "pageErrorLimit");
+    }
+    return types && ["renderer/frames/frameTiming.ts", "renderer/frames/framePipeline.ts"].includes(file);
+  }
+  if (file === "renderer/frames/renderStrategy.ts") return false;
+  if (file === "renderer/frames/framePipeline.ts") {
+    return target === "renderer/frames/framePlan" ||
+      types && ["three/webgpu", "data", "renderer/geometry/appearance"].includes(target);
+  }
+  if (["renderer/frames/geometryPass", "renderer/frames/outputPass"].includes(target)) {
+    return file === "renderer/frames/viewportRenderer.ts";
+  }
+  if (target === "renderer/frames/framePipeline") {
+    return file === "renderer/frames/viewportRenderer.ts" ||
+      types && ["renderer/frames/geometryPass.ts", "renderer/frames/outputPass.ts"].includes(file);
+  }
+  if (target === "renderer/geometry/geometrySources") return file === "renderer/frames/geometryPass.ts";
+  if (target === "renderer/geometry/indexedPage") return file === "renderer/geometry/page.worker.ts";
+  if (target === "renderer/frames/reconstruction") return file === "renderer/frames/outputPass.ts";
+  if (target.startsWith("renderer/volume/") && !file.startsWith("renderer/volume/")) {
+    return target === "renderer/volume/volumeLayer" &&
+      (file === "renderer/frames/viewportRenderer.ts" || file === "renderer/index.ts" && node.exportKind === "type");
+  }
+  if (target === "renderer/frames/viewportRenderer") return file === "renderer/index.ts";
+  if (target === "renderer/frames/inspectionOutline") return file === "renderer/frames/outputPass.ts";
+  if (target === "renderer/frames/weightedTransparency") {
+    return ["renderer/frames/outputPass.ts", "renderer/frames/inspectionOutline.ts"].includes(file);
+  }
+  return true;
+}
+
 function allowsImport(file, specifier, node) {
-  const domain = file.split("/")[0];
+  const [domain, group] = file.split("/");
+  if (domain === "renderer" && !allowsFrameImport(file, specifier, node)) return false;
   if (!specifier.startsWith(".")) return allowsPackage(file, specifier);
   const target = path.join(path.dirname(file), specifier);
+  if (target.split("?")[0] === "renderer/geometry/spatial.wasm") {
+    return (file === "renderer/geometry/meshlets.worker.ts" || file === "renderer/geometry/page.worker.ts") && specifier === "./spatial.wasm?url&inline";
+  }
   if (file === "ui/app.ts" && target === "../samples/pressure/plate.vtp?raw") return true;
-  const [owner] = target.split("/");
+  const [owner, responsibility] = target.split("/");
+  if (domain === "data" && group === "geometry") {
+    return owner === "data" && ["arrays", "contracts", "geometry"].includes(responsibility);
+  }
+  if (owner === "data" && responsibility === "geometry" && !isEntry(file)) return false;
+  // Compute adapters borrow data and own their implementation. Compose via the domain entry.
+  if (reserved[domain]?.includes(group)) {
+    if (domain === owner && group === responsibility) return true;
+    if (domain === "data") return owner === "data" && ["arrays", "catalog"].includes(responsibility);
+    return target === "data";
+  }
+  if (domain === owner && responsibility === "compute" && !isEntry(file)) return false;
+  // Only this composition module may bind the CPU and GPU factories together.
+  if (file === "viewer/compute.ts" && target === "postprocessing") return true;
   if (owner === domain) return !isEntry(file) || target !== domain;
   if (isEntry(file) && domain !== "lib") return false;
   if (target !== owner && target !== "loaders/cpu") return false;
@@ -83,7 +159,8 @@ export function checkModule(file, code) {
   const [domain, group, leaf, extra] = file.split("/");
   const failures = [];
   if (!Object.hasOwn(dependencies, domain) || (!group && file !== "main.ts")) return [`Undeclared source owner: ${file}`];
-  if (groups[domain] && !isEntry(file) && (!groups[domain].includes(group) || !leaf || extra)) {
+  const declared = groups[domain]?.includes(group) || reserved[domain]?.includes(group);
+  if (groups[domain] && !isEntry(file) && (!declared || !leaf || extra)) {
     failures.push(`${file}: expected a declared domain/responsibility/implementation`);
   }
   const size = code.split("\n").filter(line => line.trim()).length;
@@ -107,7 +184,19 @@ export function checkModule(file, code) {
       }
     }
   }
+  function checkClusterOwner(node) {
+    if (node.id?.name === "GeometryChunk" && file !== "data/contracts/geometrySource.ts") {
+      report(node, "use the shared GeometryChunk from data");
+    }
+    if (node.id?.name === "GeometryCluster" && file !== "data/contracts/geometryCluster.ts") {
+      report(node, "use the shared GeometryCluster from data");
+    }
+  }
+  new Visitor(functionBudgets(file, code, report)).visit(ast.program);
   new Visitor({
+    TSTypeAliasDeclaration: checkClusterOwner,
+    TSInterfaceDeclaration: checkClusterOwner,
+    ClassDeclaration: checkClusterOwner,
     ImportDeclaration: checkSource,
     ExportNamedDeclaration: checkSource,
     ExportAllDeclaration: checkSource,

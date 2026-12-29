@@ -44,6 +44,43 @@ async function outlinePixels(page) {
   });
 }
 
+async function verifyXraySelection(page) {
+  const result = await page.evaluate(async () => {
+    const { stage } = window.__mzViewer;
+    const output = stage.viewport.output;
+    const modes = [];
+    const images = [];
+    for (const mode of ["weighted", "sorted", "weighted"]) {
+      stage.setTransparencyMode(mode);
+      images.push(await stage.captureNextFrame());
+      modes.push(stage.activeTransparency);
+      if (mode === "sorted" && output.weighted) throw Error("Sorted mode retained the weighted pipeline");
+    }
+    const pixels = async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height).data;
+    };
+    const selected = await pixels(images[2]);
+    stage.selectPart(null);
+    const base = await pixels(await stage.captureNextFrame());
+    stage.selectPart(0);
+    // Weighted outlines include the background. Measure the added blue relative to the same unselected pixels.
+    let blue = 0;
+    for (let i = 0; i < base.length; i += 4) {
+      if (selected[i+2] - selected[i] > base[i+2] - base[i] + 32) blue++;
+    }
+    return { supported: output.canWeight, modes, blue, restored: images[0] === images[2] };
+  });
+  const preferred = result.supported ? "weighted" : "sorted";
+  assert.deepEqual(result.modes, [preferred, "sorted", preferred], "X-ray follows the active transparency route");
+  assert(result.blue > 100 && result.restored, "selected silhouette survives transparency changes");
+  console.log("✓ X-ray and selection", result);
+}
+
 async function hoverWorldPoint(page, coordinates) {
   const { x, y } = await page.evaluate((coordinates) => {
     const { stage } = window.__mzViewer;
@@ -175,6 +212,7 @@ try {
     const base = appearance.override.xray;
     return material === base && material.transparent && !material.depthWrite && material.opacity === base.opacity;
   }), "the selected body retains X-ray transparency");
+  await verifyXraySelection(page);
   await page.evaluate(async () => {
     const stage = window.__mzViewer.stage;
     await stage.setDisplayStyle("wireframe");

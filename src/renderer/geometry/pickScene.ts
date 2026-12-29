@@ -19,6 +19,7 @@ export type PickEntity = Readonly<{
 }>;
 
 type PickEntry = {
+  source: THREE.BufferGeometry;
   proxy: THREE.Mesh;
   material: THREE.Material;
   entity: PickEntity;
@@ -100,8 +101,8 @@ export class PickScene {
     // Prune immediately so a removed model can release its source and derived buffers.
     const liveMeshes = new Set(models.flatMap((model) => model.parts.map((part) => part.mesh)));
     const liveGeometry = new Set([...liveMeshes].map((mesh) => mesh.geometry));
-    for (const [id, { proxy, entity }] of this.entries) {
-      if (liveMeshes.has(entity.mesh)) continue;
+    for (const [id, { proxy, entity, source }] of this.entries) {
+      if (liveMeshes.has(entity.mesh) && entity.mesh.geometry === source) continue;
       this.clipping.remove(proxy);
       this.entries.delete(id);
     }
@@ -136,7 +137,7 @@ export class PickScene {
         );
         proxy.userData["pickId"] = id;
         if (proxy.parent === null) this.clipping.add(proxy);
-        this.entries.set(id, { proxy, material, entity: { modelId: model.id, mesh, partIndex } });
+        this.entries.set(id, { source: geometry, proxy, material, entity: { modelId: model.id, mesh, partIndex } });
       }
     }
   }

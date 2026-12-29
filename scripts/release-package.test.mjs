@@ -125,8 +125,8 @@ test("publishes and tags, and recovers an interrupted release before publishing 
   writeFileSync(path.join(cwd, "package.json"), manifest);
   for (const file of [
     ".agents/skills/mz-3d-viewer/SKILL.md", "LICENSE", "README.md", "dist-lib/LICENSE.three.txt", "dist-lib/index.js", "dist-lib/types/lib/index.d.ts",
-    "dist-lib/occt/step-worker.js", "dist-lib/occt/occt-import-js.js", "dist-lib/occt/occt-import-js.wasm",
-    "dist-lib/occt/license.occt.txt", "dist-lib/occt/license.occt-import-js.txt"
+    "dist-lib/prism/step-worker.js", "dist-lib/prism/kernel.js", "dist-lib/prism/prism.wasm",
+    "dist-lib/prism/cad-batches.js", "dist-lib/prism/cad-disk-cache.js", "dist-lib/prism/face-clusters.js"
   ]) {
     const destination = path.join(cwd, file);
     mkdirSync(path.dirname(destination), { recursive: true });
@@ -147,6 +147,12 @@ test("publishes and tags, and recovers an interrupted release before publishing 
   });
 
   const patch = commit(cwd, "fix: restore the CAD worker");
+  await assert.rejects(executeRelease(), /Missing dist-lib\/licenses\/meshoptimizer\.txt/);
+  assert.deepEqual(published, []);
+  const license = path.join(cwd, "dist-lib/licenses/meshoptimizer.txt");
+  mkdirSync(path.dirname(license), { recursive: true });
+  writeFileSync(license, "fixture");
+
   const hook = path.join(origin, "hooks", "pre-receive");
   writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   await assert.rejects(executeRelease(), /pre-receive hook declined/);

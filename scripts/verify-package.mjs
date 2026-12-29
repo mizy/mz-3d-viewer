@@ -2,7 +2,7 @@
  * Smoke test for the publishable package: serves the repository (so dist-lib, node_modules and
  * samples are reachable) and drives scripts/package-demo.html through real imports of dist-lib.
  *
- * It checks the three things a consumer would hit first: STEP through the OpenCascade worker,
+ * It checks the three things a consumer would hit first: STEP through the Prism worker,
  * 3MF with its declared unit, and the headless `parseModel` path.
  */
 import assert from "node:assert/strict";
@@ -161,7 +161,8 @@ try {
       valid: mesh.material.vertexColors && mesh.geometry.attributes.color.array === colors &&
         colors.every((v, i) => i % 3 === 0 ? (v === 0 || v === 1) : v === 0) };
   });
-  assert.deepEqual(paintedFaces, { redVertices: 4, blackVertices: 20, base: [0, 0, 0], valid: true });
+  // Prism uses the first vertex as the fallback color. Per-vertex colors carry all face overrides.
+  assert.deepEqual(paintedFaces, { redVertices: 4, blackVertices: 20, base: [1, 0, 0], valid: true });
   console.log("✓ STEP preserves an explicit red CAD face on a black solid in shared CPU and render buffers");
 
   const companions = await page.evaluate(async () => {
@@ -379,6 +380,40 @@ try {
     return unique && first > 0 && counts[1] === first && counts[2] > first && counts[0] === counts[2];
   });
   assert(subscriptions, "render subscribers unsubscribe independently of the SDK callback");
+  const volume = await checkInPage("SDK volume switching", async () => {
+    const { viewer } = window.__pkg;
+    viewer.clear();
+    const { volume, stage } = viewer;
+    await volume.showVortex({ method: "gaussian" });
+    stage.view.fit(false);
+    const before = await stage.captureNextFrame();
+    volume.setMethod("ray-marching");
+    const after = await stage.captureNextFrame();
+    viewer.clear();
+    await stage.captureNextFrame();
+    return before !== after && before.length > 10000 && after.length > 10000 && !volume.visible;
+  });
+  assert(volume, "SDK must load the packaged field worker, switch methods and release resources");
+  const sources = await checkInPage("SDK geometry sources", async () => {
+    const { viewer } = window.__pkg;
+    const points = { kind: "points", bounds: [-1,-1,-1,1,1,1], positions: Float32Array.of(0,0,0) };
+    const local = viewer.geometry.add(points);
+    await local.ready;
+    viewer.stage.view.fit(false);
+    await viewer.stage.captureNextFrame();
+    const bytes = viewer.stage.graphicsFrame.load.residentBytes;
+    let signal;
+    const stream = viewer.geometry.add(async function* (control) {
+      signal = control;
+      yield points;
+    });
+    viewer.clear();
+    const error = await stream.ready.catch(e => e.name);
+    await viewer.stage.captureNextFrame();
+    return bytes === 12 && signal.aborted && error === "AbortError" &&
+      !local.count && !stream.count && viewer.stage.graphicsFrame.load.trackedPages === 0;
+  });
+  assert(sources, "packaged geometry API must clear active pages and cancel pending producers");
   const lifecycle = await page.evaluate(async () => {
     const { viewer } = window.__pkg;
     const { stage, models, commands } = viewer;
@@ -486,7 +521,7 @@ try {
   assert(unavailable, "the SDK exposes an error when WebGPU is unavailable");
 
   assert.deepEqual(errors, [], `控制台不应有错误：${errors.join(" | ")}`);
-  console.log("\n包冒烟测试通过：dist-lib 可被外部以 ESM 方式引用，OCCT 资源默认从包内解析。");
+  console.log("\n包冒烟测试通过：dist-lib 可被外部以 ESM 方式引用，Prism 资源默认从包内解析。");
 } finally {
   await browser.close();
   server.close();

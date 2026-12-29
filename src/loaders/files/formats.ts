@@ -11,6 +11,9 @@ const EXTENSION_TO_FORMAT: Record<string, ModelFormat> = {
   stp: "step",
   iges: "iges",
   igs: "iges",
+  brp: "brep",
+  bbrep: "brep",
+  binbrep: "brep",
   brep: "brep"
 };
 

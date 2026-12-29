@@ -1,11 +1,14 @@
 // PWA adapter. The Prism module owns the OPFS index and decode lanes. This
 // worker owns conversion and cache writes until transfer to the viewer.
-importScripts("cad-batches.js", "cad-disk-cache.js");
+importScripts("cad-batches.js", "cad-disk-cache.js", "face-clusters.js");
+const stream = createFaceStream();
 const linear = Float32Array.from({ length: 256 }, (_, byte) => {
   const x = byte / 255;
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
 });
 const logs = [];
+let clustered = false;
+const laneStats = new Map();
 let engine, disk, resume, scale = 1, received = 0, total = 0;
 function warn(text) {
   logs.push(text);
@@ -13,7 +16,7 @@ function warn(text) {
 }
 function fail(error) {
   engine?.terminate();
-  postMessage({ type: "error", error: String(error.message || error) });
+  postMessage({ type: "error", retryWhole: clustered, error: String(error.message || error) });
 }
 function progress(label, ratio) {
   postMessage({ type: "progress", stage: "assemble", label, ratio });
@@ -22,7 +25,7 @@ function progress(label, ratio) {
 function publish(message) {
   const buffers = new Set();
   for (const mesh of message.meshes) {
-    for (const array of [mesh.position, mesh.normal, mesh.index, mesh.colors, mesh.faceRanges]) {
+    for (const array of [mesh.position, mesh.normal, mesh.index, mesh.colors, mesh.faceRanges, mesh.faceIds]) {
       if (array) buffers.add(array.buffer);
     }
   }
@@ -59,6 +62,7 @@ function branch([rep, ordinal, name]) {
 
 function parts(r) {
   const { positions, normals, indices, colors, spans, names, origin } = r;
+  if (r.cluster) return [decodeCluster(r, linear, branch)];
   if (!indices.length) return [];
   if (positions.length !== normals.length || positions.length % 3 || indices.length % 3) throw Error("Prism 网格布局异常");
   for (let i = 0; i < positions.length; i++) positions[i] = (positions[i] + (origin?.[i % 3] ?? 0)) * scale;
@@ -81,10 +85,11 @@ function parts(r) {
     const normal = normals.subarray(3*lo, 3*hi+3);
     const index = hi-lo < 65536 ? new Uint16Array(end-first) : indices.subarray(first,end);
     for (let j = first; j < end; j++) index[j-first] = indices[j]-lo;
-    const faceRanges = new Uint32Array((i-start)/2);
+    const faceRanges = new Uint32Array((i-start)/2), faceIds = new BigUint64Array((i-start)/4);
     let cursor = first;
     for (let j = start; j < i; j += 4) {
       if (Number(spans[j+2]) !== cursor) throw Error("Prism 面索引不连续");
+      faceIds[(j-start)/4] = spans[j+1];
       faceRanges[(j-start)/2] = (cursor-first)/3;
       cursor = Number(spans[j+3]);
       if (cursor % 3) throw Error("Prism 三角形范围异常");
@@ -104,7 +109,7 @@ function parts(r) {
     const assemblyPath = paths[occurrence]?.map(branch);
     const name = label || assemblyPath?.at(-1)?.name || "Body #"+id;
     meshes.push({name, assemblyPath, position, normal, index, bounds:boundsOf(position),
-      color, colors:rgb, faceRanges});
+      color, colors:rgb, faceRanges, faceIds});
     first = end;
   }
   if (first !== indices.length) throw Error("Prism 网格缺少实体映射");
@@ -113,8 +118,13 @@ function parts(r) {
 
 async function receive(r) {
   switch (r.stage) {
+    case "BREP":
+      fileSize = r.normalized;
+      progress("Prism · 建立 BREP 几何索引", 0);
+      return;
     case "失败": throw Error(r.message);
     case "离散":
+      clustered = !!r.clusters;
       total = r.total;
       scale = ({ mm:1, cm:10, m:1000, "µm":0.001, in:25.4 })[r.unit] ?? 1;
       if (!r.unit) warn("未确定长度单位，按毫米显示");
@@ -124,9 +134,18 @@ async function receive(r) {
       if (r.warnings?.[0] || r.warnings?.[1] || r.collapsed) {
         warn("缺面 "+r.warnings[0]+"，近似 "+r.warnings[1]+"，退化 "+r.collapsed+" "+r.warnings[2]);
       }
+      if (r.cluster && (r.warnings[0] || r.warnings[1] || r.collapsed || r.adjustedVertices)) {
+        throw Error("Prism cluster requires whole-body repair");
+      }
       const meshes = parts(r);
-      if (meshes.length) {
-        const message = {type:"chunk", meshes, batches:self.packCadBatches(meshes,2)};
+      if (r.cluster) {
+        if (meshes.length !== 1) throw Error("Invalid single body cluster");
+        disk?.abandon();
+        disk = null;
+        const update = stream.append(meshes[0], r.spans);
+        if (update) await lease(update);
+      } else if (meshes.length) {
+        const message = {type:"chunk", meshes, batches:self.packCadBatches(meshes,total >= 64 ? 2 : 64)};
         try { disk?.append(message); } catch { disk?.abandon(); disk = null; }
         await lease(message);
       }
@@ -136,7 +155,12 @@ async function receive(r) {
       return;
     }
     case "完成":
-      if (r.missing) warn("IGES 未能转换 "+r.missing+" 个面或引用");
+      stream.finish();
+      if (clustered && received !== total) throw Error("Missing Prism clusters");
+      if (laneStats.size) postMessage({ type: "clusterStats", lanes: [...laneStats.values()] });
+      if (r.missing) warn("IGES 未能转换 "+r.missing+" 个面");
+      if (r.skipped) warn("IGES 未绘制的曲线、点或组 "+r.skipped);
+      if (r.failedShells) warn("IGES 无法重建的壳 "+r.failedShells);
       await disk?.commit(logs).catch(()=>{});
       postMessage({type:"done",meshes:[],batches:[]});
       return;
@@ -146,8 +170,7 @@ async function receive(r) {
 }
 
 let fileSize;
-async function start({file,format,params,cacheRevision,indexName}) {
-  if (format==="brep") throw Error("Prism 暂不支持独立 BREP 文件，请使用 STEP 或 IGES");
+async function start({file,format,params,cacheRevision,indexName,faceClusters=true,adaptive=true}) {
   fileSize = file.size;
   progress("Prism · 读取 "+format.toUpperCase(),0);
   // Bound digest scratch memory. Larger files go straight to the paged reader.
@@ -172,8 +195,19 @@ async function start({file,format,params,cacheRevision,indexName}) {
   engine.onerror = e=>fail(e.message);
   engine.onmessageerror = ()=>fail("Prism 批次传输失败");
   let pending = Promise.resolve();
-  engine.onmessage = ({data})=>{pending=pending.then(()=>receive(data)).catch(fail);};
-  engine.postMessage({file,format,name:indexName,chord:params.linearDeflection,millimeters:true});
+  engine.onmessage = ({data})=>{
+    pending = pending.then(async () => {
+      if (!data.cluster) return receive(data);
+      const lane = laneStats.get(data.lane) ?? { peak: 0, longest: 0 };
+      lane.peak = Math.max(lane.peak, data.laneBytes);
+      lane.longest = Math.max(lane.longest, data.decodeMs);
+      lane.finished = performance.now();
+      laneStats.set(data.lane, lane);
+      stream.enqueue(data);
+      for (let packet; (packet = stream.take());) await receive(packet);
+    }).catch(fail);
+  };
+  engine.postMessage({file,format,name:indexName,chord:params.linearDeflection,millimeters:true,faceClusters,adaptive});
 }
 self.onmessage = ({data})=>{
   if (data.type==="cache-miss" || data.type==="next") {

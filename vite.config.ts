@@ -1,16 +1,11 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { prismDefines } from "./scripts/prismRevision";
 import { defineConfig } from "vite";
 
 // Relative base: the site must work both at "/" (local preview) and at
 // "/mz-3d-viewer/" (GitHub Pages project site) without a rebuild.
 export default defineConfig({
   base: "./",
-  define: {
-    "import.meta.env.MZ_CAD_REVISION": JSON.stringify(["prism.wasm", "kernel.js", "step-worker.js",
-      "cad-batches.js", "cad-disk-cache.js"].reduce((hash, name) =>
-        hash.update(readFileSync(new URL("./public/wasm/prism/" + name, import.meta.url))), createHash("sha256")).digest("hex"))
-  },
+  define: prismDefines,
   // The edge worker imports the core build; discover it before the first mode switch.
   optimizeDeps: { include: ["three"] },
   build: {
@@ -19,6 +14,7 @@ export default defineConfig({
     // three's WebGPU build plus the loaders land in one ~1.3MB chunk on purpose.
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      input: ["index.html", "volume/compare.html"],
       output: {
         entryFileNames: "assets/[name].[hash].js",
         chunkFileNames: "assets/[name].[hash].js",

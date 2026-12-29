@@ -3,7 +3,6 @@
 /** Pack small opaque surfaces into spatially ordered chunks. The part attributes borrow views. */
 self.packCadBatches = function packCadBatches(meshes, minimumParts = 64) {
   const maxVertices = 65536;
-  const maxParts = 32;
   if (meshes.length < minimumParts) return [];
 
   const min = [Infinity, Infinity, Infinity];
@@ -31,7 +30,7 @@ self.packCadBatches = function packCadBatches(meshes, minimumParts = 64) {
   for (const i of candidates) {
     const mesh = meshes[i];
     const size = mesh.position.length / 3;
-    if (members.length >= maxParts || vertices + size > maxVertices) flush();
+    if (vertices + size > maxVertices) flush();
     members.push(i);
     vertices += size;
     indices += mesh.index.length;

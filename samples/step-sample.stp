@@ -1,9 +1,9 @@
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('Open CASCADE Model'),'2;1');
-FILE_NAME('Open CASCADE Shape Model','2008-07-24T15:00:20',(
+FILE_DESCRIPTION(('STEP Model'),'2;1');
+FILE_NAME('Assembly','2008-07-24T15:00:20',(
     '--- Datakit Converter ---'),('--- Datakit www.datakit.com---'),
-  ' Release Version  Jun 30 2008','Open CASCADE 6.1',' ');
+  ' Release Version  Jun 30 2008','',' ');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;

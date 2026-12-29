@@ -1,9 +1,11 @@
+import { drawSurface } from "../../data";
 import type { StlDataset, SurfaceDataset, SurfacePart, CadBatchBuffers } from "../../data";
 import type { ParsedModel } from "../../loaders";
 import * as THREE from "three/webgpu";
 import { createCadFaceMaterial, createDefaultModelMaterial } from "./materials";
 import { disposeObject } from "../frames/dispose";
 import { bindCadPart } from "./cadFaces";
+import { CadSurfaceGroup } from "./cadSurfaceBatches";
 import { registerCadBatches } from "./cadBatches";
 
 export type RenderPartsReady = (model: ParsedModel, added: THREE.Mesh[]) => void;
@@ -14,9 +16,18 @@ function adapt(data: SurfaceDataset, root: THREE.Object3D): ParsedModel {
 
 /** @entry Materialize decoded chunks and keep their mesh identities through the final frame. */
 export function createCadSceneAdapter(onParts: RenderPartsReady | undefined, shareMaterials: boolean) {
-  const partial = new THREE.Group();
+  const partial = new CadSurfaceGroup();
   const materials = new Map<string, THREE.MeshStandardMaterial>();
   function append(source: SurfaceDataset, chunk: readonly SurfacePart[], batches: readonly CadBatchBuffers[]): void {
+    const existing = partial.children[0];
+    if (chunk[0]?.prism && existing instanceof THREE.Mesh) {
+      const part = drawSurface(chunk[0], source.clusters?.[0]);
+      const prior = existing.geometry;
+      existing.geometry = cadGeometry(part);
+      prior.dispose();
+      onParts?.(adapt(source, partial), []);
+      return;
+    }
     const added: THREE.Mesh[] = [];
     for (const part of chunk) {
       const mesh = buildMesh(part, materials);
@@ -43,17 +54,17 @@ export function createCadSceneAdapter(onParts: RenderPartsReady | undefined, sha
 /** @entry Materialize CPU-owned geometry without copying CAD vertex buffers. */
 async function renderSurface(data: SurfaceDataset, signal: AbortSignal, forViewer: boolean,
   batches: readonly CadBatchBuffers[] = []): Promise<ParsedModel> {
-  const root = await buildGroup(data.parts, signal, forViewer);
+  const root = await buildGroup(data, signal, forViewer);
   registerCadBatches(root, batches);
   return adapt(data, root);
 }
 
-async function buildGroup(meshes: readonly SurfacePart[], signal: AbortSignal, forViewer: boolean): Promise<THREE.Group> {
-  const group = new THREE.Group();
+async function buildGroup(data: SurfaceDataset, signal: AbortSignal, forViewer: boolean): Promise<THREE.Group> {
+  const group = new CadSurfaceGroup();
   const materials = forViewer ? new Map<string, THREE.MeshStandardMaterial>() : null;
   let sliceStarted = performance.now();
   try {
-    for (const [index, payload] of meshes.entries()) {
+    for (const [index, payload] of data.parts.entries()) {
       signal.throwIfAborted();
       if (index % 32 === 0 && performance.now() - sliceStarted > 6) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -106,13 +117,17 @@ function surfaceGeometry({ position, normal, index, bounds }: SurfacePart): THRE
   return geometry;
 }
 
-function buildMesh(payload: SurfacePart, materials: Map<string, THREE.MeshStandardMaterial> | null): THREE.Mesh | null {
-  const { position, color, name } = payload;
-  if (position.length === 0) return null;
+function cadGeometry(payload: SurfacePart): THREE.BufferGeometry {
   const geometry = surfaceGeometry(payload);
   bindCadPart(geometry, payload);
   if (payload.colors) geometry.setAttribute("color", new THREE.BufferAttribute(payload.colors, 3));
+  return geometry;
+}
 
+function buildMesh(payload: SurfacePart, materials: Map<string, THREE.MeshStandardMaterial> | null): THREE.Mesh | null {
+  const { position, color, name } = payload;
+  if (position.length === 0) return null;
+  const geometry = cadGeometry(payload);
   const materialKey = payload.colors ? "vertex" : color.join(",");
   let material = materials?.get(materialKey);
   if (material === undefined) {

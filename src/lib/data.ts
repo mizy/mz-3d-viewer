@@ -3,4 +3,4 @@ export { configureCadAssets } from "../loaders/cpu";
 export { readSurfaceData } from "./readSurfaceData";
 export { probePressure } from "../postprocessing";
 export type { SurfaceDataset } from "../data";
-export type { AssemblyEntry, SurfacePart, PressureField } from "../data";
+export type { AssemblyEntry, SurfacePart, PrismSnapshot as GeometryCluster, PressureField } from "../data";

@@ -108,6 +108,10 @@ try {
   await openStory("viewer-rendering--embedded-viewer");
   await ready();
   await expectControls(["sample", "edges", "background"]);
+  // Only CAD surfaces have authored boundary edges.
+  await control("sample").selectOption("step/cube-10x10.stp");
+  await info(/step · 1 mesh/);
+  await ready();
   const withEdges = await frameImage();
   await toggle("edges");
   await expectFrameChange(withEdges, "the edge control removes the edge overlay");
@@ -115,9 +119,6 @@ try {
   await control("background").fill("#486080");
   await control("background").press("Tab");
   await expectFrameChange(beforeBackground, "the color control changes the canvas background");
-  await control("sample").selectOption("step/cube-10x10.stp");
-  await info(/step · 1 mesh/);
-  await ready();
   console.log("✓ Embedded viewer sample, edges and background");
 
   await openStory("viewer-rendering--display-styles");
@@ -166,8 +167,8 @@ try {
   await openStory("package-api--configure-cad-assets");
   await info(/step · 1 mesh/);
   await expectControls(["baseUrl"]);
-  await control("baseUrl").fill("/occt");
-  await info(/baseUrl=\/occt\s+step · 1 mesh/);
+  await control("baseUrl").fill("/prism");
+  await info(/baseUrl=\/prism\s+step · 1 mesh/);
   console.log("✓ CAD asset base URL control");
 
   await openStory("package-built-dist-lib--published-artifact");

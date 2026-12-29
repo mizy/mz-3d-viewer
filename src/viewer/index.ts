@@ -53,3 +53,4 @@ export {
   type ViewDirection,
   type SectionAxis
 } from "./stage";
+export { sampleSurfaceGrids } from "./compute";

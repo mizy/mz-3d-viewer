@@ -209,7 +209,7 @@ async function measureLarge(file) {
     await s.captureNextFrame();
     const base = s.graphicsFrame;
     const rect = s.renderer.domElement.getBoundingClientRect();
-    const owner = s.viewport.batches.get(model);
+    const owner = s.viewport.geometry.batches.get(model);
     const begin = owner.begin;
     const pixelBytes = async url => {
       const img = new Image();

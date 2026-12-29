@@ -12,7 +12,7 @@ self.openCadDiskCache = async function (key) {
   const lengths = [];
   let bytes = 0;
   let eligible = true;
-  const types = { Float32Array, Uint16Array, Uint32Array };
+  const types = { Float32Array, Uint16Array, Uint32Array, BigUint64Array };
 
   async function restore() {
     const source = await file.getFile();

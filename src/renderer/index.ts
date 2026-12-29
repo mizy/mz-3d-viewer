@@ -2,11 +2,13 @@
 export { renderPressureSurface } from "./fields/pressureSurface";
 export { WebGPUUnavailableError, createRenderer } from "./frames/createRenderer";
 export { disposeObject } from "./frames/dispose";
+export type { BudgetRoute } from "./frames/frameBudget";
 export { FrameLoop, type GraphicsFrame } from "./frames/frameLoop";
 export { type GraphicsMode, isGraphicsMode } from "./frames/navigationQuality";
 export { PivotGizmo } from "./frames/pivotGizmo";
 export { ViewportRenderer } from "./frames/viewportRenderer";
-export type { TransparencyMode } from "./frames/weightedTransparency";
+export { isReconstruction, type TransparencyMode, type Reconstruction } from "./frames/framePlan";
+export type { VolumeApi, VortexOptions } from "./volume/volumeLayer";
 export {
   type DisplayStyle,
   type MaterialPreset,
@@ -42,3 +44,4 @@ export { faceSectionFromHit, orientedSectionPlane, sectionDepth } from "./geomet
 export { createCadSceneAdapter, renderStlSurface, type RenderPartsReady } from "./geometry/surfaceAdapter";
 export type { SurfaceHit } from "./geometry/surfaceHit";
 export { SurfacePicker, type PickOptions } from "./geometry/surfacePicker";
+export { evaluateGrid } from "./compute/surfaceGrid";

@@ -87,15 +87,9 @@ async function compareProfiles() {
     const median = (values) => percentile(values, 0.5);
     const nextFrame = () => new Promise(requestAnimationFrame);
     const results = {};
-    const { backend, render } = stage.renderer;
+    const { backend } = stage.renderer;
     const trackTimestamp = backend.trackTimestamp;
     const gpuTiming = backend.device.features.has("timestamp-query");
-    let submitMs = 0;
-    stage.renderer.render = function (scene, camera) {
-      const time = performance.now();
-      render.call(this, scene, camera);
-      if (scene === stage.scene) submitMs = performance.now() - time;
-    };
     try {
       for (const mode of ["performance", "quality", "quality", "performance"]) {
         stage.setGraphicsMode(mode);
@@ -110,7 +104,7 @@ async function compareProfiles() {
           const frameTime = await nextFrame();
           if (index >= 12) {
             frames.push(stage.graphicsFrame);
-            times.push(submitMs);
+            times.push(stage.graphicsFrame.cpuMs);
             frameIntervals.push(frameTime - previousFrame);
           }
           previousFrame = frameTime;
@@ -134,7 +128,6 @@ async function compareProfiles() {
       }
     } finally {
       backend.trackTimestamp = trackTimestamp;
-      stage.renderer.render = render;
       stage.restoreCameraView(start);
       stage.setGraphicsMode("auto");
     }
@@ -204,10 +197,16 @@ try {
   await page.mouse.wheel(0, -180);
   const low = await movingFrame();
   assert(await page.evaluate(() => window.__mzViewer.stage.active.edges.parent.visible), "CAD boundaries remain drawn during reduced navigation");
-  assert.deepEqual([low.width, low.height], [1440, 900]);
+  assert.deepEqual([low.width, low.height, low.reconstruction], [2880, 1800, "native"], "CAD edges stay native");
+  await page.evaluate(() => window.__mzViewer.stage.materials.setDisplayStyle("solid"));
+  await rest();
+  await page.mouse.wheel(0, -100);
+  const solid = await movingFrame();
+  assert.deepEqual([solid.width, solid.height, solid.reconstruction], [1440, 900, "fsr1"]);
+  assert.deepEqual([solid.outputWidth, solid.outputHeight], [2880, 1800]);
   const { picked, size } = await page.evaluate(async () => {
     const { stage, capture } = window.__mzViewer;
-    const hit = await stage.pick(720, 450, { exact: true, inspect: true });
+    const hit = await stage.pick(720, 450, { exact: true, inspect: true, pointAtPress: true });
     const image = new Image();
     image.src = await capture();
     await image.decode();
@@ -215,6 +214,7 @@ try {
   });
   assert(picked, "explicit inspection continues at full pick resolution");
   assert.deepEqual(size, [2880, 1800], "capture is full resolution during motion");
+  await page.evaluate(() => window.__mzViewer.stage.materials.setDisplayStyle("edges"));
   await rest();
   assert(await page.evaluate(() => window.__mzViewer.stage.graphicsFrame.drawCalls > 2), "model edges return after motion");
   const calls = await page.evaluate(() => window.__mzViewer.stage.renderer.info.render.calls);
@@ -283,7 +283,7 @@ try {
     stage.setStandardView("iso", false);
   });
   await page.waitForFunction(() => window.__mzViewer.stage.graphicsFrame.drawCalls >= 250);
-  const widths = await page.evaluate(async () => {
+  const automatic = await page.evaluate(async () => {
     const { stage } = window.__mzViewer;
     const widths = [];
     // Delay consecutive animation ticks to reproduce pressure even on fast GPUs.
@@ -294,15 +294,18 @@ try {
       const until = performance.now() + 35;
       while (performance.now() < until) { /* simulate a busy main thread */ }
     }
-    return widths;
+    return { widths, route: stage.graphicsFrame.budget.route };
   });
+  const { widths } = automatic;
+  assert.equal(automatic.route, "pixels", "pixel pressure on small meshes does not start geometry work");
   assert.deepEqual(widths.slice(0, 3), [2880, 2880, 2880], "large scenes start sharp");
   assert.equal(widths.at(-1), 1440, "sustained slow frames lower automatic resolution");
   await rest();
+  assert.equal(await page.evaluate(() => window.__mzViewer.stage.graphicsFrame.budget.route), "full");
   console.log("✓ automatic navigation on 288 mesh instances");
   const assemblyResults = await compareProfiles();
   assert(assemblyResults.quality.drawCalls >= 250 && assemblyResults.performance.drawCalls >= 140);
-  assert.equal(assemblyResults.performance.drawCalls, assemblyResults.quality.drawCalls);
+  assert.equal(assemblyResults.performance.drawCalls, assemblyResults.quality.drawCalls + 2, "EASU and RCAS");
   assert(assemblyResults.performance.pixels < assemblyResults.quality.pixels);
   console.table(assemblyResults);
 
@@ -320,7 +323,7 @@ try {
       await page.evaluate(() => {
         const { stage } = window.__mzViewer;
         const model = stage.active;
-        const batch = stage.viewport.edgeBatches.get(model);
+        const batch = stage.viewport.geometry.edgeBatches.get(model);
         if (!batch) throw Error("the benchmark needs a packed CAD edge assembly");
         const index = model.parts.findIndex(({ mesh }) => mesh.matrixWorld === batch.members[0].matrixWorld);
         if (index < 0) throw Error("missing source part for the packed edge");
@@ -331,7 +334,7 @@ try {
         const packed = await compareProfiles();
         await page.evaluate(() => {
           const { stage } = window.__mzViewer;
-          stage.viewport.edgeBatches.delete(stage.active);
+          stage.viewport.geometry.edgeBatches.delete(stage.active);
         });
         const individual = await compareProfiles();
         console.log("STEP rotation after hiding a packed part");
@@ -343,7 +346,7 @@ try {
       } finally {
         await page.evaluate(() => {
           const { stage } = window.__mzViewer;
-          stage.viewport.edgeBatches.set(stage.active, window.edgeComparisonBatch);
+          stage.viewport.geometry.edgeBatches.set(stage.active, window.edgeComparisonBatch);
           stage.showAllParts();
           delete window.edgeComparisonBatch;
         });

@@ -1,5 +1,8 @@
 import {
   cacheStep,
+  prepareGeometry,
+  deferGeometry,
+  isPrismSnapshot,
   cachedStep,
   type CadBuffers,
   rememberFileFingerprint,
@@ -9,7 +12,7 @@ import {
   type CadBatchBuffers
 } from "../../data";
 import type { ProgressReporter } from "../files/progress";
-import { cadAssetUrl, prismEnabled } from "./cadAssets";
+import { cadAssetUrl } from "./cadAssets";
 
 /** CAD tessellation quality. Coarser settings are what keeps big assemblies usable. */
 export const CAD_QUALITY_PRESETS = {
@@ -23,12 +26,14 @@ export type CadQuality = keyof typeof CAD_QUALITY_PRESETS;
 /** Stages the worker can measure itself. Tessellation has no inside view, see below. */
 type CadStage = "read" | "download" | "transfer" | "tessellate" | "assemble";
 
+export class IncompletePrismBody extends Error {}
+
 type WorkerOutMessage =
   | { type: "progress"; stage: CadStage; ratio: number | null; label: string }
   | { type: "log"; text: string }
-  | { type: "error"; error: string }
+  | { type: "error"; error: string; retryWhole?: boolean }
   | { type: "fingerprint"; fingerprint: string }
-  | { type: "chunk" | "done"; meshes: SurfacePart[]; batches: CadBatchBuffers[] };
+  | { type: "chunk" | "done"; replace?: boolean; meshes: SurfacePart[]; batches: CadBatchBuffers[] };
 
 type CadFormat = Extract<ModelFormat, "step" | "iges" | "brep">;
 /** Observers borrow completed CPU parts. Appends preserve part indices in this dataset. */
@@ -40,6 +45,7 @@ export type CadRequest = Readonly<{
   report: ProgressReporter;
   signal: AbortSignal;
   forViewer: boolean;
+  wholeBody?: boolean;
   onParts?: CadPartsReady;
 }>;
 
@@ -48,25 +54,27 @@ export async function readCadSurface(request: CadRequest): Promise<{ data: Surfa
   const parts: SurfacePart[] = [];
   const data: SurfaceDataset = {
     format: request.format, parts, warnings: [],
-    sourceUnit: request.format === "brep"
-      ? { label: "未知（BREP 无可靠单位）", mmPerUnit: null }
-      : { label: "毫米 mm（CAD 导入器输出）", mmPerUnit: 1 }
+    sourceUnit: { label: request.format === "brep" ? "BREP 单位未知，按毫米显示" : "毫米 mm（CAD 导入器输出）", mmPerUnit: 1 }
   };
   const buffers = await readCadMeshes(request, parts, (chunk, batches) => {
-    if (chunk.length) request.onParts?.(data, chunk, batches);
+    if (!chunk.length) return;
+    if (chunk[0].prism) data.clusters = prepareGeometry(chunk, request.signal);
+    request.onParts?.(data, chunk, batches);
   });
   request.signal.throwIfAborted();
   if (!buffers.meshes.length) throw new Error("CAD 没有产出任何网格（文件可能不是实体/曲面模型）");
   data.parts = buffers.meshes;
+  if (buffers.meshes[0].prism) data.clusters ??= prepareGeometry(buffers.meshes, request.signal);
+  else deferGeometry(data);
   data.warnings = collectEngineWarnings(buffers.logs);
   return { data, batches: buffers.batches };
 }
 
-function readCadMeshes({ file, format, quality, report, signal, forViewer, onParts }: CadRequest, streamed: SurfacePart[],
+function readCadMeshes({ file, format, quality, report, signal, forViewer, wholeBody }: CadRequest, streamed: SurfacePart[],
   append: (meshes: SurfacePart[], batches: CadBatchBuffers[]) => void): Promise<CadBuffers> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const indexName = prismEnabled ? `mz-prism-${crypto.randomUUID()}` : undefined;
+    const indexName = `mz-prism-${crypto.randomUUID()}`;
     const worker = new Worker(cadAssetUrl("step-worker.js"));
     const logs: string[] = [];
     let ticker: number | null = null;
@@ -85,7 +93,7 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
       stopTicker();
       signal.removeEventListener("abort", cancel);
       worker.terminate();
-      if (indexName) void releaseIndex(indexName);
+      void releaseIndex(indexName);
       run();
     }
 
@@ -96,24 +104,45 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
     worker.onmessage = ({ data }: MessageEvent<WorkerOutMessage>) => {
       if (finished) return;
       if (data.type === "chunk") {
+        const part = data.meshes[0];
+        if ((part?.prism || streamed[0]?.prism) && (data.meshes.length !== 1 || !isPrismSnapshot(part) ||
+            !!data.replace !== !!streamed.length || data.batches.length)) {
+          finish(() => reject(new IncompletePrismBody("Invalid Prism snapshot")));
+          return;
+        }
+        if (data.replace) {
+          const current = streamed[0]?.prism, incoming = data.meshes[0]?.prism;
+          if (!current || !incoming || streamed.length !== 1 || data.meshes.length !== 1 ||
+              current.bodyId !== incoming.bodyId || current.instanceId !== incoming.instanceId ||
+              current.total !== incoming.total || current.clusterCount >= incoming.clusterCount || data.batches.length) {
+            finish(() => reject(new Error("Invalid Prism body update")));
+            return;
+          }
+          streamed.length = 0;
+        }
         const offset = streamed.length;
         for (const mesh of data.meshes) streamed.push(mesh);
         for (const batch of data.batches) packed.push({ ...batch, members: batch.members.map((i) => i + offset) });
         try {
           append(data.meshes, data.batches);
-          if (indexName) worker.postMessage({ type: "next" });
+          worker.postMessage({ type: "next" });
           stopTicker();
           report({ ratio: null, label: `已生成 ${streamed.length} 个部件…` });
         } catch (error) {
           finish(() => reject(error));
         }
       } else if (data.type === "done") {
+        const id = streamed[0]?.prism;
+        if (id && id.clusterCount !== id.total) {
+          finish(() => reject(new IncompletePrismBody("Missing final Prism snapshot")));
+          return;
+        }
         const buffers = streamed.length ? { meshes: streamed, batches: packed, logs }
           : { meshes: data.meshes, batches: data.batches ?? [], logs };
         if (cacheKey !== null) cacheStep(cacheKey, buffers);
         finish(() => resolve(buffers));
       } else if (data.type === "error") {
-        finish(() => reject(new Error(data.error)));
+        finish(() => reject(data.retryWhole ? new IncompletePrismBody(data.error) : new Error(data.error)));
       } else if (data.type === "log") {
         logs.push(data.text);
       } else if (data.type === "fingerprint") {
@@ -145,10 +174,9 @@ function readCadMeshes({ file, format, quality, report, signal, forViewer, onPar
     try {
       // File is a structured-cloned Blob handle. The worker owns the read buffer and can
       // read it while starting the engine. Cancelling terminates both operations.
-      const params = format === "brep" ? CAD_QUALITY_PRESETS[quality] :
-        { ...CAD_QUALITY_PRESETS[quality], linearUnit: "millimeter" };
-      const streamParts = !!onParts && forViewer && format === "step" && file.size >= 64 * 1024 * 1024;
-      worker.postMessage({ file, format, indexName, params, forViewer, streamParts, cacheRevision: import.meta.env.MZ_CAD_REVISION });
+      const params = { ...CAD_QUALITY_PRESETS[quality], linearUnit: "millimeter" };
+      worker.postMessage({ file, format, indexName, params,
+        faceClusters: forViewer && !wholeBody, cacheRevision: import.meta.env.MZ_CAD_REVISION });
     } catch (error) {
       finish(() => reject(error));
     }
@@ -175,4 +203,8 @@ function collectEngineWarnings(logs: string[]): string[] {
     warnings.push(`CAD 引擎另有 ${unique.length - 3} 条提示（已折叠）`);
   }
   return warnings;
+}
+
+export function createGridWorker(): Worker {
+  return new Worker(cadAssetUrl("kernel.js"), { type: "module" });
 }

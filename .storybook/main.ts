@@ -20,7 +20,7 @@ const config: StorybookConfig = {
   framework: { name: "@storybook/html-vite", options: {} },
   staticDirs: [
     { from: "../samples", to: "samples" },
-    { from: "../public/wasm/occt", to: "occt" }
+    { from: "../public/wasm/prism", to: "prism" }
   ],
   viteFinal: async (vite) => {
     // The app build uses a relative base for GitHub Pages; Storybook serves from "/".

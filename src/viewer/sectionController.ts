@@ -5,6 +5,7 @@ import type { ModelHandle } from "./modelHandle";
 
 type SectionHost = {
   active(): ModelHandle | null;
+  volumeBounds(): THREE.Box3 | null;
   find(id: string): ModelHandle | null;
   activate(id: string): void;
   clearHover(): void;
@@ -32,7 +33,7 @@ export class SectionController {
   get sectionMode(): SectionMode { return this.sectionPresentation; }
 
   sectionTravel(axis: SectionAxis | "face"): number {
-    const box = this.host.active()?.box;
+    const box = this.host.active()?.box ?? this.host.volumeBounds();
     if (!box || box.isEmpty()) return 0;
     if (axis !== "face") return box.max[axis] - box.min[axis];
     const plane = this.clippingGroup.clippingPlanes[0];
@@ -77,18 +78,19 @@ export class SectionController {
   applySection(): void {
     this.host.invalidate();
     const handle = this.host.active();
-    if (handle === null || handle.box.isEmpty()) {
+    const box = handle?.box ?? this.host.volumeBounds();
+    if (!box || box.isEmpty()) {
       this.clippingGroup.clippingPlanes = [];
       return;
     }
     const face = this.faceSection;
-    const mesh = face && handle.parts[face.part]?.mesh;
+    const mesh = face && handle?.parts[face.part]?.mesh;
     if (face?.enabled && mesh) {
-      this.clippingGroup.clippingPlanes = [orientedSectionPlane(face, mesh, handle.box)];
+      this.clippingGroup.clippingPlanes = [orientedSectionPlane(face, mesh, box)];
       return;
     }
     this.clippingGroup.clippingPlanes = this.cutList.map(({ axis, ratio, reversed }) => {
-      const offset = THREE.MathUtils.lerp(handle.box.min[axis], handle.box.max[axis], ratio);
+      const offset = THREE.MathUtils.lerp(box.min[axis], box.max[axis], ratio);
       const normal = new THREE.Vector3();
       normal[axis] = reversed ? 1 : -1;
       return new THREE.Plane(normal, -normal[axis] * offset);

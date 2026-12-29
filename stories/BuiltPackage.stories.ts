@@ -23,7 +23,7 @@ async function createBuiltViewer(canvas: HTMLCanvasElement) {
     throw new Error("尚未构建 dist-lib，请运行 pnpm build:pkg 再重启 Storybook。");
   }
   // The built module has its own CAD asset configuration.
-  built.configureCadAssets?.({ baseUrl: "/occt/" });
+  built.configureCadAssets?.({ baseUrl: "/prism/" });
   return built.createModelViewer(canvas);
 }
 

@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 
 /**
  * Shared surface material for formats that carry no material data (STL, OBJ without
- * .mtl, OpenCascade meshes without color).
+ * .mtl, CAD meshes without color).
  */
 export function createDefaultModelMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({

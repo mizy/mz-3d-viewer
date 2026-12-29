@@ -341,8 +341,13 @@ check("IGES 加载", igesSummary.models[0]?.format === "iges" && igesSummary.mod
 
 await boot();
 const brepSummary = await loadSample([sample.brep]);
-check("独立 BREP 给出明确提示，不把空场景当成功", brepSummary.models.length === 0 &&
-  (await page.innerText("#toast")).includes("暂不支持独立 BREP"));
+check("Prism 独立 BREP 装配生成网格", brepSummary.models[0]?.format === "brep" &&
+  brepSummary.models[0]?.triangles > 1000 && brepSummary.models[0].sizeMm.every(x => x > 0));
+await boot();
+const truncated = path.join(tempDir, "truncated.bbrep");
+await writeFile(truncated, "Open CASCADE Topology V4,\nLocations 1\n");
+const broken = await loadSample([truncated]);
+check("截断 BREP 拒绝加载", broken.models.length === 0 && (await page.innerText("#toast")).includes("BREP"));
 
 await boot();
 const multiSummary = await loadSample([sample.stl, sample.glb]);

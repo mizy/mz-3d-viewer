@@ -1,6 +1,7 @@
 import { createFileBundle, loadObj, loadGltf, loadThreeMf, type ParsedModel, type ProgressReporter } from "../loaders";
 import {
   createDefaultModelMaterial,
+  disposeObject,
   renderPressureSurface,
   createCadSceneAdapter,
   renderStlSurface,
@@ -17,6 +18,7 @@ export type OpenContext = {
   report: ProgressReporter;
   signal: AbortSignal;
   optimizeCadForViewer?: boolean;
+  wholeBody?: boolean;
   onCadParts?: RenderPartsReady;
 };
 
@@ -28,8 +30,13 @@ export async function parseOne(file: File, allFiles: File[], context: OpenContex
   context.signal.throwIfAborted();
 
   const model = await decode(file, allFiles, context, format);
-  model.data ??= importedSurfaceData(model);
-  return model;
+  try {
+    model.data ??= importedSurfaceData(model, context.signal);
+    return model;
+  } catch (error) {
+    disposeObject(model.root);
+    throw error;
+  }
 }
 
 async function decode(file: File, allFiles: File[], context: OpenContext, format: ModelFormat): Promise<ParsedModel> {
@@ -50,7 +57,7 @@ async function decode(file: File, allFiles: File[], context: OpenContext, format
       const forViewer = context.optimizeCadForViewer === true;
       const adapter = createCadSceneAdapter(context.onCadParts, forViewer);
       const { data, batches } = await readCadSurface({ file, format, quality: context.quality,
-        report: context.report, signal: context.signal, forViewer, onParts: adapter.onParts });
+        report: context.report, signal: context.signal, wholeBody: context.wholeBody, forViewer, onParts: adapter.onParts });
       return adapter.finish(data, batches, context.signal);
     }
   }

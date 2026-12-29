@@ -57,7 +57,6 @@ def read_and_mesh(file_path, deflection, angular_deflection):
     return {
         "geometry_read_ms": round((loaded - start) * 1000),
         "surface_tessellation_ms": round((ready - loaded) * 1000),
-        "occt": Part.OCC_VERSION,
         "linear_deflection_mm": deflection,
         "angular_deflection_rad": angular_deflection,
         "solids": counts["Solid"],

@@ -8,8 +8,6 @@ const root = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))
 const baseDir = process.argv[2] ?? "/";
 const port = Number(process.argv[3] ?? 8898);
 
-// Optional isolated loopback host for comparing experimental pthread Wasm with the production viewer.
-const engine = process.argv.find(arg => arg.startsWith("--thread-engine="))?.slice("--thread-engine=".length);
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
@@ -33,12 +31,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   pathname = pathname.slice(baseDir.length);
-  if (engine) {
-    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-    res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-  }
-  const engineAsset = engine && /^wasm\/occt\/occt-import-js\.(js|wasm)$/.test(pathname);
-  const target = engineAsset ? path.join(engine, path.basename(pathname)) : pathname === "" || pathname.endsWith("/") ? path.join(root, pathname, "index.html") : path.join(root, pathname);
+  const target = pathname === "" || pathname.endsWith("/") ? path.join(root, pathname, "index.html") : path.join(root, pathname);
   try {
     const info = await stat(target);
     if (info.isDirectory()) {

@@ -51,6 +51,7 @@ a { color: inherit; text-decoration: none; }
 h1 { margin: 0 0 10px; font-size: clamp(24px, 3.5vw, 38px); line-height: 1.2; font-weight: 480; }
 .drop-hint p { margin: 0 0 22px; color: #94a6ad; font-size: 13px; }
 .drop-hint .btn-primary { min-width: 120px; }
+.drop-hint a.text-btn { display: grid; place-items: center; text-decoration: none; }
 #demoBtn { margin: 4px 0 0; }
 .navigation { position: absolute; top: 102px; right: max(30px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: center; }
 .navcube { position: relative; width: 108px; height: 108px; perspective: 500px; touch-action: none; cursor: grab; border-radius: 16px; }

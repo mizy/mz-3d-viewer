@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <link rel="icon" href="../icons/icon-192.png" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>进入涡流 · 体渲染对照实验</title>
+  <style>
+    a.mono {
+      text-decoration: none;
+      display: inline-block;
+      padding: 6px 0;
+    }
+    a.mono:hover {
+      text-decoration: underline;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #edf5ff;
+      background: #070d18;
+      font:
+        15px system-ui,
+        sans-serif;
+      --mut: #9aaec6;
+      --a: #56e4d2;
+      --b: #ffb466;
+    }
+    main {
+      max-width: 1570px;
+      margin: auto;
+      padding: 24px 3vw;
+    }
+    header,
+    nav,
+    footer,
+    .line,
+    .tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 19px;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: 1px;
+      margin: 4px 0;
+    }
+    small,
+    footer {
+      font-size: 13px;
+      color: var(--mut);
+    }
+    b {
+      color: var(--a);
+    }
+    .mono,
+    time {
+      font:
+        600 12px ui-monospace,
+        monospace;
+      letter-spacing: 1.3px;
+      color: var(--a);
+    }
+    .color {
+      display: inline-block;
+      width: 105px;
+      height: 7px;
+      border-radius: 10px;
+      background: linear-gradient(90deg, #2f6cdf, #13ead7, #fff395, #ff7737);
+      margin: 0 9px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    article {
+      background: #0e192a;
+      border: 1px solid #26384e;
+      border-radius: 15px;
+      overflow: hidden;
+      min-width: 0;
+    }
+    article + article {
+      --a: var(--b);
+    }
+    .line {
+      padding: 14px 18px;
+      font-weight: 600;
+      font-size: 17px;
+    }
+    .line b {
+      margin-right: 10px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+    }
+    #ray,
+    #splat {
+      height: clamp(275px, 46vh, 570px);
+      background: #060c16;
+    }
+    .diagram {
+      height: 94px;
+      border-top: 1px solid #253449;
+    }
+    p {
+      font-size: 14px;
+      color: #c8d6e9;
+      margin: 0;
+      padding: 0 18px 16px;
+    }
+    nav {
+      margin: 15px 0;
+      background: #101c2c;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid #24354b;
+    }
+    button,
+    select {
+      color: #d9e6f7;
+      background: #182941;
+      border: 1px solid #30445c;
+      font: inherit;
+      border-radius: 7px;
+      padding: 8px 13px;
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: #63daca;
+    }
+    button.on {
+      background: #123935;
+      color: #83ffe9;
+      border-color: #28746b;
+    }
+    #play {
+      background: var(--a);
+      color: #061924;
+      font-weight: bold;
+      border: none;
+      min-width: 80px;
+    }
+    input {
+      accent-color: var(--a);
+      min-width: 0;
+      cursor: pointer;
+    }
+    #seek {
+      flex: 1;
+      width: 100%;
+    }
+    .track {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+    }
+    .tools {
+      gap: 7px;
+    }
+    label {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      color: #c1d2e5;
+      font-size: 14px;
+    }
+    footer {
+      line-height: 1.7;
+    }
+    #stage {
+      color: white;
+    }
+    #warning {
+      color: #ffb466;
+    }
+    @media (max-width: 760px) {
+      main {
+        padding: 12px;
+      }
+      header {
+        margin-bottom: 10px;
+        gap: 4px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      .grid {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+      .line {
+        font-size: 14px;
+        padding: 7px 12px;
+      }
+      #ray,
+      #splat {
+        height: clamp(172px, 24vh, 260px);
+      }
+      .diagram {
+        height: 57px;
+      }
+      p {
+        padding: 0 12px 8px;
+        font-size: 12px;
+      }
+      small,
+      footer {
+        font-size: 11px;
+      }
+      nav {
+        padding: 9px;
+        gap: 8px;
+        margin: 9px 0;
+      }
+      button,
+      select {
+        font-size: 12px;
+        padding: 7px;
+      }
+      #play {
+        min-width: 56px;
+      }
+      .tools {
+        gap: 4px;
+      }
+      label {
+        font-size: 12px;
+      }
+      #density {
+        width: 90px;
+      }
+      .mono {
+        font-size: 10px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <a class="mono" href="../">← MZ 3D　返回查看器</a>
+        <h1>进入涡流 · 两种体渲染</h1>
+        <small>同一组合成涡环　 /　 同步相机　 /　 24 秒循环</small>
+      </div>
+      <div>
+        <div id="stage">01　外部环绕</div>
+        <small>外层<i class="color"></i>涡核</small>
+      </div>
+    </header>
+    <div id="warning" role="status">正在生成合成涡环…</div>
+    <div class="grid">
+      <article>
+        <div class="line">
+          <div><b>A</b>传统射线步进</div>
+          <small>Ray Marching　·　128³</small>
+        </div>
+        <canvas id="ray"></canvas><canvas class="diagram" id="da"></canvas>
+        <p>从像素发出射线，沿途采样体素，逐步累积颜色和透明度。</p>
+      </article>
+      <article>
+        <div class="line">
+          <div><b>B</b>高斯泼溅</div>
+          <small>Gaussian Splatting　·　<span id="count"></span></small>
+        </div>
+        <canvas id="splat"></canvas><canvas class="diagram" id="db"></canvas>
+        <p>把三维高斯投影为椭圆，按中心深度排序，从远到近叠加。</p>
+      </article>
+    </div>
+    <nav>
+      <div class="track">
+        <button id="play">Ⅱ 暂停</button
+        ><input
+          id="seek"
+          type="range"
+          min="0"
+          max="24"
+          step=".01"
+          value="0"
+          aria-label="时间"
+        /><time id="clock">00 / 24s</time>
+      </div>
+      <div class="tools">
+        <button class="on" data-t="0">外部环绕</button
+        ><button data-t="7">靠近涡核</button
+        ><button data-t="13">穿入内部</button><button data-t="19">拉远</button>
+      </div>
+      <div class="tools">
+        <label
+          >不透明度<input
+            id="density"
+            type="range"
+            min="10"
+            max="220"
+            value="100"
+          /><span id="percent">100%</span></label
+        ><select id="speed" aria-label="播放倍速">
+          <option value=".25">¼ 倍速</option>
+          <option value=".5">½ 倍速</option>
+          <option value="1" selected>正常速度</option>
+        </select>
+      </div>
+    </nav>
+    <footer>
+      <span
+        >留意涡核细丝和前后遮挡，尤其是镜头穿入时。下方小图为成像原理示意。</span
+      ><span>合成数据 · 非 CFD 求解结果 · 不作性能基准</span>
+    </footer>
+  </main>
+  <script type="module" src="./compare.js"></script>
+</html>

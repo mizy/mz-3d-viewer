@@ -1,8 +1,14 @@
 import * as THREE from "three/webgpu";
+import type { FramePlan } from "./framePlan";
+import { FrameTiming } from "./frameTiming";
 import { createFrameScheduler } from "./frameScheduler";
-import { NavigationQuality, navigationPixelRatio, type GraphicsMode } from "./navigationQuality";
+import { budgetPixelRatio, type BudgetRoute, type FrameBudget, type FrameLoad } from "./frameBudget";
+import { NavigationQuality, type GraphicsMode } from "./navigationQuality";
 
 export type GraphicsFrame = Readonly<{
+  outputWidth?: number; outputHeight?: number; reconstruction?: FramePlan["reconstruction"]; volume?: FramePlan["volume"];
+  cpuMs?: number; gpuMs?: number;
+  budget?: FrameBudget; load?: FrameLoad;
   width: number; height: number; drawCalls: number; triangles: number; reduced: boolean;
 }>;
 
@@ -11,20 +17,23 @@ type FrameHost = {
   camera(): FrameCamera;
   target(): THREE.Vector3;
   hasVisibleGeometry(): boolean;
+  playing(): boolean;
   update(now: number): void;
-  draw(reduced: boolean, pixelRatio: number): GraphicsFrame;
+  draw(reduced: boolean, pixelRatio: number, interactive: boolean, route: BudgetRoute): GraphicsFrame;
   afterDraw(): void;
 };
 
 /** @entry Own frame invalidation, motion quality, resolution and full-quality capture for one canvas. */
 export class FrameLoop {
+  private readonly timing = new FrameTiming();
   private readonly captures: { resolve(url: string): void; reject(reason: unknown): void }[] = [];
   private needsRender = true;
   private readonly frames: ReturnType<typeof createFrameScheduler>;
   private disposed = false;
   private readonly navigationQuality = new NavigationQuality(() => this.invalidate());
   fullPixelRatio = 1;
-  private movingPixelRatio = 0.75;
+  private minimumRatio = 0;
+  private previousMotion = false;
   private lastGraphicsFrame: GraphicsFrame | null = null;
   private lastCamera: FrameCamera | null = null;
   private readonly lastPosition = new THREE.Vector3();
@@ -36,7 +45,11 @@ export class FrameLoop {
   }
 
   request(): void { this.frames.request(); }
-  resetMotion(): void { this.lastCamera = null; }
+  resetMotion(): void {
+    this.lastCamera = null;
+    this.previousMotion = false;
+    this.navigationQuality.reset();
+  }
 
   get graphicsMode(): GraphicsMode { return this.navigationQuality.mode; }
 
@@ -47,6 +60,7 @@ export class FrameLoop {
   /** @entry Set viewport graphics quality for subsequent frames. */
   setGraphicsMode(mode: GraphicsMode): void {
     if (mode === this.graphicsMode) return;
+    this.previousMotion = false;
     this.navigationQuality.reset();
     this.navigationQuality.mode = mode;
     this.invalidate();
@@ -59,12 +73,11 @@ export class FrameLoop {
 
   resize(width: number, height: number): void {
     this.invalidate();
-    const minimumRatio = 1 / Math.min(width, height);
+    this.minimumRatio = 1 / Math.min(width, height);
     const deviceRatio = Math.min(window.devicePixelRatio, window.matchMedia("(pointer: coarse)").matches ? 1.5 : 2);
-    this.fullPixelRatio = Math.max(minimumRatio, deviceRatio);
-    this.movingPixelRatio = Math.max(minimumRatio, navigationPixelRatio(deviceRatio));
-    const ratio = this.isNavigationReduced ? this.movingPixelRatio : this.fullPixelRatio;
-    this.renderer.setDrawingBufferSize(width, height, ratio);
+    this.fullPixelRatio = Math.max(this.minimumRatio, deviceRatio);
+    this.resetMotion();
+    this.renderer.setDrawingBufferSize(width, height, this.fullPixelRatio);
   }
 
   /** Captures the very next rendered frame. Reading the canvas after the frame is what makes this reliable on WebGPU. */
@@ -85,14 +98,25 @@ export class FrameLoop {
     }
     this.needsRender = false;
 
-    const moved = this.trackCameraMotion();
-    if (this.host.hasVisibleGeometry()) this.navigationQuality.update(now, moved);
-    else this.navigationQuality.reset();
+    const moved = this.trackCameraMotion() || this.host.playing();
     const requests = this.captures.length ? this.captures.splice(0) : null;
-    const reduced = this.isNavigationReduced && !requests;
-    const ratio = reduced ? this.movingPixelRatio : this.fullPixelRatio;
+    const previous = this.lastGraphicsFrame;
+    const gpuMs = this.timing.takeGpuSample(now, this.navigationQuality.route);
+    if (this.host.hasVisibleGeometry()) {
+      const sample = this.previousMotion && previous ? {
+        cpuMs: this.timing.cpuMs, gpuMs, drawCalls: previous.drawCalls, load: previous.load
+      } : undefined;
+      this.navigationQuality.update(now, moved && !requests, sample);
+    } else this.navigationQuality.reset();
+    const route = requests ? "full" : this.navigationQuality.route;
+    const reduced = route !== "full";
+    const ratio = Math.max(this.minimumRatio, budgetPixelRatio(this.fullPixelRatio, route, this.navigationQuality.pixelBaseline));
+    this.previousMotion = false;
     try {
-      this.lastGraphicsFrame = this.host.draw(reduced, ratio);
+      const frame = this.timing.measure(this.renderer, moved && !requests,
+        () => this.host.draw(reduced, ratio, !requests, route), route);
+      this.previousMotion = moved && !requests;
+      this.lastGraphicsFrame = { ...frame, cpuMs: this.timing.cpuMs, gpuMs: this.timing.recentGpuMs(now, route) };
       // Check the next animation tick without forcing a draw. Sparse inputs are not slow frames.
       if (moved && this.graphicsMode === "auto" && !this.isNavigationReduced) this.frames.request();
       this.host.afterDraw();

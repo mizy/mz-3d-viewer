@@ -121,7 +121,7 @@ try {
   let engineRequested;
   const engineGate = new Promise((resolve) => { releaseEngine = resolve; });
   const engineRequest = new Promise((resolve) => { engineRequested = resolve; });
-  await context.route("**/occt-import-js.wasm", async (route) => { engineRequested(); await engineGate; await route.continue(); });
+  await context.route("**/prism.wasm", async (route) => { engineRequested(); await engineGate; await route.continue(); });
   await page.locator("#fileInput").setInputFiles(sample("step/conical-surface.step"));
   await engineRequest;
   await page.locator("#cancelBtn").click();
@@ -140,7 +140,7 @@ try {
   }), "STL does not create a crease worker even if edges were requested");
   await page.evaluate(() => window.__mzViewer.stage.setDisplayStyle("solid"));
   let binaryDownloads = 0;
-  await context.route("**/occt-import-js.wasm", async route => {
+  await context.route("**/prism.wasm", async route => {
     binaryDownloads++;
     await route.fulfill({ response: await route.fetch(), contentType: "application/octet-stream" });
   });

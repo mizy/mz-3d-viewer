@@ -16,13 +16,12 @@ type PanelOptions = {
   modelList: HTMLUListElement;
   statsBox: HTMLDListElement;
   sourceUnitSelect: HTMLSelectElement;
-  shotBtn: HTMLButtonElement;
   setStatus: (text: string) => void;
   cancel: () => void;
 };
 
 export function createModelPanel(options: PanelOptions) {
-  const { stage, modelList, statsBox, sourceUnitSelect, shotBtn, setStatus, cancel } = options;
+  const { stage, modelList, statsBox, sourceUnitSelect, setStatus, cancel } = options;
 
   function renderList(): void {
     modelList.replaceChildren();
@@ -31,10 +30,8 @@ export function createModelPanel(options: PanelOptions) {
       empty.className = "empty";
       empty.textContent = "打开一个模型，开始探索";
       modelList.append(empty);
-      shotBtn.disabled = true;
       return;
     }
-    shotBtn.disabled = false;
 
     for (const handle of stage.modelList) {
       const item = document.createElement("li");

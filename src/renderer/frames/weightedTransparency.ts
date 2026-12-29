@@ -1,8 +1,6 @@
 import * as THREE from "three/webgpu";
 import { cameraFar, cameraNear, max, mix, output, positionView, vec4 } from "three/tsl";
 
-export type TransparencyMode = "weighted" | "sorted";
-
 type SurfaceMaterial = THREE.Material & {
   transmission?: number;
   transmissionNode?: unknown;
@@ -28,7 +26,7 @@ export function shouldUseWeightedTransparency(scene: THREE.Scene, camera: THREE.
     for (const material of Array.isArray(source) ? source : [source]) {
       if (!material.visible || !material.colorWrite) continue;
       const surface: SurfaceMaterial = material;
-      if (surface.fragmentNode || surface.mrtNode || (surface.transmission ?? 0) > 0 || surface.transmissionNode) {
+      if (surface.userData["volume"] || surface.fragmentNode || surface.mrtNode || (surface.transmission ?? 0) > 0 || surface.transmissionNode) {
         requiresSorted = true;
       } else if (surface.transparent || (surface.blending !== THREE.NormalBlending && surface.blending !== THREE.NoBlending)) {
         if (!(object instanceof THREE.Mesh) || !usesWeightedTransparency(surface)) requiresSorted = true;

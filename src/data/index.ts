@@ -19,3 +19,14 @@ export {
   removeInspectionView,
   type SavedInspectionView
 } from "./lifecycle/inspectionViews";
+export {
+  isPrismSnapshot, type PrismSnapshot, type GeometryCluster, type GeometryInput,
+  type GeometryPlan, type GeometryBuilder
+} from "./contracts/geometryCluster";
+export { prepareGeometry, deferGeometry, drawSurface } from "./geometry/prepareGeometry";
+export { planGeometry } from "./geometry/planGeometry";
+export type { GridSurface, PackedGrid, SurfaceGrid } from "./contracts/surfaceGrid";
+export type { VolumeField, VolumeMethod, VolumeResult } from "./contracts/volume";
+export type { GeometryChunk, GeometrySource, GeometryHandle, GeometryApi } from "./contracts/geometrySource";
+export { SpatialIndex } from "./geometry/spatialIndex";
+export { validateChunk } from "./geometry/geometrySource";

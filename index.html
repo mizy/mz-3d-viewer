@@ -19,6 +19,7 @@
   <div class="drop-hint-inner" role="alert">
     <h1>当前环境无法使用 WebGPU</h1>
     <p>请用支持 WebGPU 的浏览器打开，并开启图形加速。</p>
+    <a class="text-btn" href="./volume/compare.html">查看体渲染对比</a>
   </div>
 </main>
 <div class="app" id="app">
@@ -36,6 +37,8 @@
         <button id="emptyOpenBtn" class="btn btn-primary" type="button">选择模型</button>
         <button id="demoBtn" class="text-btn" type="button">查看装配示例</button>
         <button id="pressureDemoBtn" class="text-btn" type="button">查看压力场示例</button>
+        <button id="vortexDemoBtn" class="text-btn" type="button">查看 WebGPU 涡环</button>
+        <a class="text-btn" href="./volume/compare.html">查看体渲染对比</a>
       </div>
     </div>
     <div id="dragOverlay" class="drag-overlay" hidden><span>释放文件，开始探索</span></div>
@@ -213,6 +216,20 @@
       <label class="row switch-row">环境反射 <input type="checkbox" id="environmentToggle" checked /></label>
       <label class="row switch-row">浅色背景 <input type="checkbox" id="lightBackground" /></label>
     </section>
+    <details class="panel" id="volumeDetails"><summary>体渲染</summary>
+      <label class="row">合成涡环<select id="volumeMethod">
+        <option value="off">关闭</option>
+        <option value="gaussian">高斯泼溅</option>
+        <option value="ray-marching">射线步进</option>
+      </select></label>
+      <div id="volumeOptions" hidden>
+        <label class="row">密度<input id="volumeDensity" type="range" min="0" max="3" step="0.05" value="1"/><output id="volumeDensityValue">1.00</output></label>
+        <label class="row">时间<input id="volumeTime" type="range" min="0" max="20" step="0.01" value="0"/><output id="volumeTimeValue">0.0 s</output></label>
+        <button id="volumePlay" type="button" class="text-btn">播放</button>
+        <button id="volumeClear" type="button" class="text-btn">移除涡环</button>
+      </div>
+      <p id="volumeStatus" class="panel-note" role="status">可叠加到当前模型。合成数据仅供演示。</p>
+    </details>
     <details class="panel" id="graphicsDetails"><summary>图形性能</summary>
       <label class="row">画质模式<select id="graphicsMode" aria-describedby="graphicsHint">
         <option value="auto" selected>自动</option>
@@ -220,6 +237,13 @@
         <option value="performance">性能优先</option>
       </select></label>
       <p class="panel-note" id="graphicsHint">场景负载较高时简化导航画面，停稳后恢复细节。</p>
+      <label class="row">运动重建<select id="reconstruction">
+        <option value="auto">自动</option>
+        <option value="native">原生分辨率</option>
+        <option value="fsr1">FSR1 · 空间</option>
+        <option value="taau">TAAU · 时域</option>
+      </select></label>
+      <p class="panel-note">仅在运动降分辨率时重建。体渲染优先使用 FSR1，剖切、工程边线和截图保留原生分辨率。</p>
       <label class="row">透明混合 <select id="transparencyMode" aria-describedby="transparencyHint">
         <option value="weighted">顺序无关（适用时）</option>
         <option value="sorted">深度排序</option>
@@ -227,6 +251,7 @@
       <p class="panel-note" id="transparencyHint">适用于 X 光和普通半透明。遇到透射玻璃或混合不受支持时，使用深度排序。</p>
       <dl class="stats" id="graphicsStats" hidden>
         <dt>视口分辨率</dt><dd id="graphicsResolution"></dd>
+        <dt>内部渲染</dt><dd id="graphicsInput"></dd>
         <dt>绘制调用</dt><dd id="graphicsDrawCalls"></dd>
         <dt>渲染三角形</dt><dd id="graphicsTriangles"></dd>
       </dl>

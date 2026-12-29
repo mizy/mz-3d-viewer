@@ -29,6 +29,7 @@ import { createGeometryChecks } from "./geometryChecks";
 import { createCameraBookmarks } from "./cameraBookmarks";
 import { bindHistory, sliderGesture } from "./history";
 import { el } from "./element";
+import { bindVolumeSettings, syncSceneActions } from "./volumeSettings";
 import { bindGraphicsSettings } from "./graphicsSettings";
 import { createFileOpening } from "./fileOpening";
 import { createModelPanel } from "./modelPanel";
@@ -69,7 +70,6 @@ export function createApp(stage: Stage): AppHandle {
   const materialTarget = el<HTMLParagraphElement>("materialTarget");
   const materialOptions = materialPanel.querySelectorAll<HTMLButtonElement>("[data-material]");
   const fileInput = el<HTMLInputElement>("fileInput");
-  const dropHint = el<HTMLDivElement>("dropHint");
   const dragOverlay = el<HTMLDivElement>("dragOverlay");
   const progressWrap = el<HTMLDivElement>("progressWrap");
   const progressLabel = el<HTMLDivElement>("progressLabel");
@@ -106,7 +106,7 @@ export function createApp(stage: Stage): AppHandle {
     renderModelList();
     renderStats();
   });
-  fileInput.accept = ACCEPTED_EXTENSIONS.filter(ext => ext !== ".brep").join(",");
+  fileInput.accept = ACCEPTED_EXTENSIONS.join(",");
   const printability = createPrintability(stage, toast);
 
   const pressure = createPressureLegend(() => {
@@ -128,6 +128,7 @@ export function createApp(stage: Stage): AppHandle {
   stage.on("render", geometryChecks.renderReading);
   const renderGraphicsStats = bindGraphicsSettings(stage, sidebar);
   stage.on("render", renderGraphicsStats);
+  stage.on("render", bindVolumeSettings(stage));
 
   const contextMenu = createContextMenu(stage, canvas, {
     activateModel: id => stage.models.activate(id),
@@ -212,7 +213,7 @@ export function createApp(stage: Stage): AppHandle {
   });
   const { openFiles } = opening;
   const panel = createModelPanel({
-    stage, modelList, statsBox, sourceUnitSelect, shotBtn, setStatus,
+    stage, modelList, statsBox, sourceUnitSelect, setStatus,
     cancel: opening.cancel
   });
 
@@ -245,11 +246,9 @@ export function createApp(stage: Stage): AppHandle {
     sections.render();
     geometryChecks.render();
     renderEntities();
-    dropHint.hidden = stage.modelList.length > 0;
     const active = stage.active;
     el<HTMLElement>("activeName").textContent = active?.name ?? "";
     el<HTMLElement>("modelCaption").hidden = active === null;
-    el<HTMLElement>("navigation").hidden = active === null;
     explodeBtn.disabled = active === null;
     const canExplode = active !== null && !active.loading && active.parts.length > 1;
     explodeRange.disabled = !canExplode;
@@ -267,9 +266,8 @@ export function createApp(stage: Stage): AppHandle {
     renderMaterialControls();
     inspection.syncModel();
     printability.refresh();
-    fitAllBtn.disabled = !stage.modelList.some(({ root }) => root.visible);
-    el<HTMLButtonElement>("fitBtn").disabled = active === null;
     panel.renderList();
+    syncSceneActions(stage);
   }
 
   function renderStats(): void {
@@ -416,6 +414,7 @@ export function createApp(stage: Stage): AppHandle {
    * reloading. The anchor keeps its href, so ⌘/middle click still opens a clean copy.
    */
   function goHome(): void {
+    stage.volume.clear();
     stage.models.clear();
     stage.view.goTo("iso", false);
   }

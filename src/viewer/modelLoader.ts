@@ -1,5 +1,5 @@
 import { createEventEmitter, type EventEmitter } from "./stageEvents";
-import { primaryFiles, ACCEPTED_EXTENSIONS, type CadQuality } from "../loaders/cpu";
+import { IncompletePrismBody, primaryFiles, ACCEPTED_EXTENSIONS, type CadQuality } from "../loaders/cpu";
 import type { LoadProgress, ParsedModel } from "../loaders";
 import { disposeObject } from "../renderer";
 import type { Stage, ModelHandle, CameraView } from "./stage";
@@ -47,6 +47,7 @@ type LoadOneInput = Readonly<{
   quality: CadQuality;
   renderer: THREE.WebGPURenderer;
   optimizeCadForViewer: boolean;
+  wholeBody?: boolean;
   onProgress?: (progress: LoadProgress & { file: File }) => void;
   onStreaming?: (value: boolean) => void;
   onPreview(handle: ModelHandle): void;
@@ -60,7 +61,7 @@ async function loadOne(stage: Stage, input: LoadOneInput): Promise<{ model: Pars
   const previousView = stage.view.capture();
   try {
     const model = await parseOne(file, [...files], {
-      renderer, quality, optimizeCadForViewer, signal,
+      renderer, quality, optimizeCadForViewer, signal, wholeBody: input.wholeBody,
       report: progress => input.onProgress?.({ ...progress, file }),
       onCadParts(partial, added) {
         signal.throwIfAborted();
@@ -109,6 +110,10 @@ async function loadOne(stage: Stage, input: LoadOneInput): Promise<{ model: Pars
         if (previous && stage.modelList.includes(previous)) stage.models.activate(previous.id);
         stage.view.restore(previousView);
       }
+    }
+    if (error instanceof IncompletePrismBody && !input.wholeBody && !signal.aborted) {
+      input.onProgress?.({ file, ratio: null, label: "Prism 分簇未通过校验，正在整件解析…" });
+      return loadOne(stage, { ...input, wholeBody: true });
     }
     throw error;
   } finally {

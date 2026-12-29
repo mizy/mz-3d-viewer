@@ -1,7 +1,7 @@
 {
   "name": "3D 模型查看器 · STL / OBJ / glTF / STEP",
   "short_name": "3D 查看器",
-  "description": "WebGPU 加速的本地 3D 模型查看器：STL、OBJ、glTF/GLB、STEP/IGES。文件不上传，全部在浏览器里解析。",
+  "description": "WebGPU 加速的本地 3D 模型查看器：STL、OBJ、glTF/GLB、STEP/IGES/BREP。文件不上传，全部在浏览器里解析。",
   "id": "mz-3d-viewer",
   "start_url": "./",
   "scope": "./",
@@ -26,6 +26,7 @@
         "model/gltf+json": [".gltf"],
         "model/3mf": [".3mf"],
         "application/step": [".step", ".stp"],
+        "application/octet-stream": [".brep", ".brp", ".bbrep", ".binbrep"],
         "model/iges": [".iges", ".igs"]
       }
     }

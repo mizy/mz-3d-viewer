@@ -6,6 +6,8 @@ Open local CAD assemblies, mesh files and surface-pressure results in a WebGPU v
 
 | I want to… | Start with | Expected result |
 | --- | --- | --- |
+| Render a volume with a model | Select 查看 WebGPU 涡环 or 场景设置 → 体渲染. | Switch between Gaussian splatting and ray marching with shared time, density, camera, depth and clipping. |
+| Compare volume rendering | Select 查看体渲染对比 on the start screen. | A WebGL 2 comparison of ray marching and Gaussian splatting on synthetic vortex rings. The example runs separately from the CAD scene and requires no input file. |
 | View a model | Open or drop STL, OBJ, glTF/GLB, 3MF, STEP, IGES or BREP files. Drop companion textures, MTL or BIN files together. | A pickable model with units and a parts panel. [Viewer controls](#viewer-controls) |
 | Read arrays or sample a pressure field | Use `readSurfaceData(file)` from the browser SDK's `./data` entry. | A CPU dataset usable without Three or WebGPU. [Pressure example](#cpu-data-rendering-and-interaction) |
 | Embed the viewer | Call `createModelViewer(canvas)`, then `viewer.load(files)`. | A WebGPU viewport owned by your app. [Package setup](#use-it-as-a-package) |
@@ -40,7 +42,8 @@ pnpm build:storybook  # static Storybook into storybook-static/
 pnpm verify:storybook # exercise Controls against the running Storybook
 pnpm build            # vite build + dist/sw.js (precache manifest + build hash)
 pnpm serve:dist       # serve dist/ exactly like GitHub Pages (static, cache-control: max-age=600)
-pnpm build:pkg        # library build: dist-lib/ (ESM + .d.ts + occt/ assets)
+pnpm build:geometry   # optional, only after editing rust/geometry (wasm32-unknown-unknown)
+pnpm build:pkg        # library build: dist-lib/ (ESM + .d.ts + prism/ assets)
 pnpm verify:package   # drives dist-lib through STEP / 3MF / STL in real Chrome
 pnpm verify           # built-site acceptance run in real Chrome
 pnpm verify:depth     # occlusion and picking on faces 0.01 mm apart during zoom
@@ -56,6 +59,9 @@ pnpm verify:inspection # canvas picking, cursor zoom, measurement and clipping
 pnpm verify:printability # cube volume, thin-wall grading, orientation advice and screenshot
 pnpm verify:navigation # cursor anchoring through a held drag, wheel and continued drag
 pnpm verify:loading   # import resources, cancellation, edge workers and idle rendering
+pnpm verify:geometry http://localhost:8901/ # indexed GLB, shared buffers, points, Gaussian pages and streams
+pnpm verify:rendering   # WebGPU volume, opaque depth, clipping, FSR1 and TAAU
+pnpm verify:volume http://localhost:8901/ # volume controls and Gaussian switching
 pnpm verify:performance # dynamic graphics profiles, named views and WebGPU draw comparison
 pnpm verify:large-step  # STEP batching, picking and same-tab reopen performance
 pnpm verify:pressure    # pressure colors and probe readings against a running app
@@ -71,7 +77,7 @@ sub-path (`/mz-3d-viewer/`) so the GitHub Pages layout is what gets tested. Flag
 ## Storybook
 
 `pnpm storybook` runs a vanilla HTML/Vite Storybook that exercises the same source the app and the
-package ship. Sample files are served from `/samples/`, the OpenCascade worker/wasm from `/occt/`,
+package ship. Sample files are served from `/samples/`, the Prism worker/wasm from `/prism/`,
 so no build step is needed for the rendering and API stories:
 
 - **Viewer/Rendering** — `createModelViewer` on real sample files, then display styles, section
@@ -104,8 +110,27 @@ pnpm add @mizy/mz-3d-viewer
 
 The same source ships two ways: the app (`pnpm build` → `dist/`) and a library (`pnpm build:pkg` →
 `dist-lib/`). The library exports the parsers, an embeddable viewer, and the switch for where the
-OpenCascade assets live. `createModelViewer` rejects with `WebGPUUnavailableError` if the renderer
+Prism assets live. `createModelViewer` rejects with `WebGPUUnavailableError` if the renderer
 cannot start. The parsing APIs do not initialize a renderer.
+
+### Migrating from 1.x to 2.0.0
+
+CAD now uses Prism. Replace 1.x asset imports with `@mizy/mz-3d-viewer/prism/*` and
+remove any copy rules for the old directory. If the package is served intact, the
+worker resolves next to the module and needs no configuration.
+
+For a bundled app, copy the entire `node_modules/@mizy/mz-3d-viewer/dist-lib/prism/`
+directory to a public path such as `/static/mz-prism/`. Deploy the worker, helpers
+and Wasm together from the same package version. Set the path once before creating
+the viewer or reading CAD data.
+
+```ts
+import { configureCadAssets } from "@mizy/mz-3d-viewer";
+
+configureCadAssets({ baseUrl: "/static/mz-prism/" });
+```
+
+### Viewer and parser usage
 
 ```ts
 import { createModelViewer } from "@mizy/mz-3d-viewer";
@@ -113,6 +138,44 @@ import { createModelViewer } from "@mizy/mz-3d-viewer";
 const viewer = await createModelViewer(canvas, { quality: "standard", edges: true });
 await viewer.load(fileInput.files[0]);   // STEP / IGES / BREP / 3MF / STL / OBJ / glTF
 ```
+
+For the synthetic vortex demo, use the same canvas as the model. Placement uses scene coordinates.
+Without a model, call `viewer.stage.view.fit(false)` after the field is ready.
+
+```ts
+await viewer.volume.showVortex({ center: [0, 0, 0], size: 2, method: "gaussian" });
+viewer.stage.view.fit(false);
+viewer.volume.setMethod("ray-marching");
+viewer.volume.setDensity(0.8);
+viewer.volume.setPlaying(true);
+viewer.stage.view.setReconstruction("auto"); // auto, native, fsr1 or taau
+```
+
+Use `viewer.volume.setVisible(false)` to pause drawing and retain the field.
+`viewer.volume.clear()` cancels generation and frees the field. `viewer.clear()` removes models, external geometry pages and the field.
+The demo uses generated vortex rings. It does not import external Gaussian or CFD volume files.
+
+For decoded geometry in scene coordinates, add a single page or a function that returns an async iterable of pages.
+Use `viewer.load(file)` when you need a model tree, materials, picking or measurements.
+
+```ts
+const cloud = viewer.geometry.add({
+  kind: "points",
+  bounds: [-1, -1, -1, 1, 1, 1],
+  positions: Float32Array.of(-1, 0, 0, 0, 0, 0, 1, 0, 0)
+});
+await cloud.ready;
+viewer.stage.view.fit(false);
+cloud.setVisible(false);
+cloud.dispose();
+```
+
+Bounds contain the XYZ minimum followed by the XYZ maximum and must cover the entire page.
+The other page kinds are `mesh` with an existing scene-space `SurfaceCluster` and `gaussian` with up to 4096 kernels per page.
+Pack `kernels` as a Float32Array of center XYZ, radial sigma, unit axis XYZ, axial sigma, linear RGB and extinction.
+For a stream, pass `viewer.geometry.add(signal => decodedPages(signal))`. Keep the borrowed arrays immutable.
+The handle's `ready` promise settles when the producer finishes. Dispose the handle to cancel a pending stream and release its pages.
+Hiding a stream pauses further pulls. See the [geometry contracts and limits](docs/architecture.md#扩展统一几何层p4).
 
 Drag with the left mouse button from a model surface to rotate around the pressed point. The viewer
 draws a small crosshair at the rotation centre in the canvas.
@@ -166,9 +229,6 @@ scene.add(root);
 ```
 
 - `three` is a peer dependency for the viewer. The CAD edge worker derives boundaries from source face ranges. The Three.js license ships in `dist-lib/LICENSE.three.txt`.
-- The OpenCascade worker and Wasm ship in the tarball under
-  `occt/`. If your bundler does not serve package assets, copy that directory into your static root
-  and call `configureCadAssets({ baseUrl: "/static/mz-occt/" })` with its public URL before the first CAD read.
 - Exports: `parseModel`, `parseFiles`, `detectFormat`, `ACCEPTED_EXTENSIONS`, `CAD_QUALITY_PRESETS`,
   `configureCadAssets`, `createModelViewer`, `analyzePrintability`, plus the `ParsedModel`,
   `ProgressReporter`, `DisplayStyle`, `CadQuality`, `PrintabilityReport`, `PrintabilityParams`
@@ -215,7 +275,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Transparency:** Scene Settings → Graphics Performance defaults to weighted order-independent alpha blending for X-ray, ghosted parts and ordinary translucent surfaces. The viewer uses its existing sorted render path for transmission glass, incompatible blend modes or adapters without the required MRT support. Choose **原始材质** to inspect authored glTF glass or alpha while using these presets.
 - **Open files:** the picker, or a drop anywhere in the window — top bar, dock and nav cube included. A file drag is announced over the whole window, cancels the browser's own "open this file" default, and closes the workspace panel so the drop target stays visible.
 - **Explode:** first opening animates to 50%. CAD layouts hold a principal body in place, add spacing along thin axes, and try axis-aligned exits that preserve the separation of the other parts throughout travel. Regular arrays retain their rows and columns. Drag up to 200% or reassemble at 0%. Offsets belong to the active model, edge lines follow the parts, and dimensions retain their assembled values.
-- **Display and material:** STEP, IGES and BREP models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. Click the current mode in the dock to choose 实体, 带边线, 线框 or X 光. The same modes are available in the right-click menu and cycle with `w`. Use 拾取 to choose 面 / 边 or 部件. Edges are
+- **Display and material:** STEP and IGES models with CAD face boundaries open with Edges enabled. Tessellated mesh formats open as solid surfaces. The camera fits its depth range to the portions of model bounds inside the viewport. This preserves the depth order of closely spaced surfaces during navigation and deep zoom. Click the current mode in the dock to choose 实体, 带边线, 线框 or X 光. The same modes are available in the right-click menu and cycle with `w`. Use 拾取 to choose 面 / 边 or 部件. Edges are
   screen-space quads (`Line2NodeMaterial`), so the width slider under 边线粗细 is real CSS pixels
   (1 by default, retina-aware: the material divides by `viewport / pixelRatio` itself) rather than
   the one-pixel hairline the GPU gives `LineBasicMaterial`; a negative polygon offset puts them in
@@ -236,7 +296,7 @@ On phones, Scene Settings opens as a bottom sheet (swipe the heading down to clo
 - **Background:** toggle a light background in the workspace when inspecting dark models.
 - **Entities:** expand the source assembly tree or search by product or part name. Matching parts keep their parent chain. Repeated occurrences have separate rows and visibility. Right-click a part or assembly to hide or show it, including hidden entries. Click a part to select it or use its frame button to locate it. Shift-click in the viewport or the tree to toggle whole parts in a selection. The tree’s 多选 button also supports touch. Hide, isolate or make the selected parts semi-transparent as a group. Choose 框选 in the parts panel for a window selection. Drag left to right to contain whole parts, or right to left to select geometry that intersects the box. Hold Shift to add or Ctrl/Cmd to invert the hits. Right-click a surface and choose 选择其他部件 to list its front and occluded parts in depth order. Files without an assembly open as a flat list. Rectangle selection uses the active model and respects section planes and part visibility. The panel overlays the canvas without resizing the view.
 - **On-demand rendering:** input, scene changes and incoming geometry request a frame. Inertia and transitions request frames until they settle. While idle, the camera, outline pass and Three renderer clock sleep. A hidden tab or offscreen canvas defers ordinary changes until visible again. An explicit screenshot can wake the renderer for one full-resolution frame, and simultaneous screenshots share it.
-- **Graphics modes:** under 场景设置 → 图形性能, 自动 starts navigation at full resolution and reduces detail only after three consecutive moving frame intervals of at least 28 ms. 高画质 keeps full viewport quality. 性能优先 reduces detail whenever the camera moves. The saved preset applies immediately. Reduced detail caps the viewport DPR at 1 or 75% of its usual value, whichever is lower, while keeping CAD edge overlays visible. Detail returns after about 180 ms of quiet. Picking, measurement and PNG capture use the normal viewport resolution. The panel reports resolution, draw calls and submitted triangles for the most recent displayed frame.
+- **Graphics modes** under 场景设置 → 图形性能 apply immediately. 自动 starts each gesture at full quality. Three slow frames or three over-budget GPU samples can trigger a geometry or pixel trial. Median time must improve by at least 10% to keep each change. If a geometry trial succeeds but the scene remains slow, the viewer can also reduce internal resolution and then relax the projected error budget. A failed trial restores the last successful level. 高画质 keeps native quality. 性能优先 permits both reductions during motion. The canvas, measurements and annotations stay at the full viewport resolution. The internal scene can render at a lower resolution with FSR1 or optional TAAU for opaque meshes. CAD edges, sections, pressure fields, selection and PNG captures retain native precision. Full detail returns after about 180 ms of quiet. See the [frame budgets](docs/architecture.md#统一资源和性能预算p1) and [reconstruction modes](docs/architecture.md#原生画布和图像重建p3).
 - **Cancellation:** cancelling a CAD import terminates its worker immediately. Edge calculations also run in a worker, share one pending task per model, and stop when the display mode changes.
 - **Parts:** independent mesh roots from the imported hierarchy. A single-mesh STL cannot be split into semantic components. No geometry is modified or guessed apart.
 - **Demo:** “体验装配示例” opens an 11-part local procedural assembly.
@@ -357,9 +417,9 @@ The viewport follows the interactive detail controls documented by [SOLIDWORKS L
 - **glTF/GLB** — Draco and meshopt decoders ship through three's `new URL(..., import.meta.url)` assets;
   KTX2 compressed textures depend on the backend supporting them and warn instead of failing the load.
   glTF's metre coordinates are converted to millimetres for the scene and dimensions.
-- **STEP / IGES / BREP** — tessellated by OpenCascade. Quality preset (快速 / 标准 / 精细) controls
+- **STEP / IGES** — tessellated by Prism. Quality preset (快速 / 标准 / 精细) controls
   `linearDeflection`/`angularDeflection`; large assemblies want 快速. STEP/IGES output is explicitly
-  millimetres. BREP has no reliable unit declaration. The worker reports CAD conversion and
+  millimetres. IGES coverage is partial. The [BREP subset](docs/prism-pwa.md) assumes millimetres and accepts up to 32 MiB per file. The worker reports CAD conversion and
   tessellation separately with elapsed time, plus measured progress for engine downloads and mesh packing.
 
 ## CPU data, rendering and interaction
@@ -377,7 +437,7 @@ export async function readPlateCentre(file: File) {
 }
 ```
 
-The `./data` package entry exports `readSurfaceData(file)` for ASCII/binary STL, STEP, IGES, BREP and triangular pressure
+The `./data` package entry exports `readSurfaceData(file)` for ASCII/binary STL, STEP, IGES and triangular pressure
 VTP. It returns part-local positions, triangle indices, CAD face ranges, units, fields and warnings as
 plain values and typed arrays. It can run in a browser with no WebGPU adapter or Three import map.
 Treat returned arrays as read-only. A part is identified by its index within the dataset; appending a
@@ -425,19 +485,16 @@ readouts, constant and negative pressure, and invalid inputs after clearing the 
   tessellates the remaining parts. Visible faces are pickable during import. Selection and measurement
   anchors keep their mesh identity as more parts arrive. Cancelling removes the partial model.
   Edge extraction and explode become available once the assembly is complete.
-- Large-assembly export indexes XCAF component labels once per document and resolves each mesh's
-  name and color from the same label. Repeated occurrences retain their original lookup order.
-- The STEP scanner reads buffered blocks and uses full transition tables. Straight edges projected
-  onto planar faces use the existing OCCT projectors directly when the result stays a line. Other
-  curves follow the general projection path. Shape repair defers copying an edge's curves until
-  a vertex replacement requires rebuilding the edge.
-- The app batches compatible opaque CAD parts. Each batch tracks up to 32 members. Contiguous visible
+- The app batches compatible opaque CAD parts. Prism batches up to 65,536 vertices per draw, independent of part count. Contiguous visible
   members share one draw range. When visibility has gaps, only that batch rewrites its display index.
   Highlighted members retain their original materials and face groups while their neighbors stay batched.
   Picking and measurements use the original part geometry.
+- Static GLB, STL and STEP meshes draw directly. CPU range views are lazy. During reduced-quality
+  navigation, eligible meshes use GPU selection between full and simplified indices for distant
+  views, or Rust-generated spatial ranges and WebGPU culling for close-ups. A full-quality capture always uses the source geometry.
 - Packed CAD boundaries also stay batched after hiding or isolating parts. The renderer uploads
   the visible segments when visibility changes and keeps the original part lines for picking.
-- The app checks tab memory first for STEP files of at least 16 MiB. Where OPFS is writable, its
+- The app checks tab memory first for STEP files up to 32 MiB. Where OPFS is writable, its
   Worker also keeps one completed mesh result per viewer scope on disk (96 MiB limit). The disk key
   includes file content, precision, engine and cache format. A fresh tab can reselect the original
   file offline. An aborted replacement retains the previous entry. Missing, corrupt, evicted or
@@ -471,54 +528,21 @@ Use `pnpm verify:large-step --url=http://localhost:8901/ --gpu-culling` to try e
 frustum culling on the 96-part assembly. The compute pass trims the ends of each intact batch
 and writes one indexed indirect command. The test checks identical pixels at 1×, 6× and 1×,
 counting triangles only in batches submitted after Three's frustum test. Only the test reads
-commands back. This path is off by default. Use the 93 MiB model for the same zoom comparison.
+commands back. This test forces culling independently of the navigation budget. Use the 93 MiB model for the same zoom comparison.
 
-For `verify:large-step`, add `--profile` to report file reading, content hashing, engine startup, STEP parsing, CAD transfer,
-native meshing, typed buffer export, and cache work. Native times require an engine rebuilt from the
-current source. `node --expose-gc scripts/occt/verify.mjs --profile --optimized-only --engine=/path/to/rebuild /path/to/assembly.step`
-reports the same native phases without starting a browser.
-
-The OpenCascade and occt-import-js revisions are pinned in the rebuild recipe. With Emscripten 3.1.69
-active, run `bash scripts/occt/build.sh public/wasm/occt` to rebuild the shipped engine, then
-`node scripts/occt/verify.mjs` to compare names, colors, positions, normals, indices and face ranges
-with stock occt-import-js on the STEP, IGES and BREP fixtures. The rebuild also prepares upstream
-Flex 2.6.4. Set `OCCT_FLEX` to an existing upstream binary to reuse it.
-
-For a byte-for-byte comparison with an earlier viewer build, save its `occt-import-js.js` and
-`occt-import-js.wasm` in one directory and run
-`node --expose-gc scripts/occt/verify.mjs --reference-engine=/path/to/baseline /path/to/assembly.step`.
-
-### Compare threaded OCCT on the same file
-
-The experimental build times the call to OCCT's native mesher and reports the allocated Wasm heap.
-Use Emscripten 4.0.13 for this experiment. The production single-thread build still uses 3.1.69.
-
-```sh
-bash scripts/occt/build.sh /tmp/mz-occt-threads --threads
-pnpm build
-node scripts/serve-dist.mjs / 18965 --thread-engine=/tmp/mz-occt-threads
-```
-
-In another terminal, set `STEP_FILE` to the original assembly and run both modes. This loopback
-server supplies COOP/COEP and the same threaded binary for both runs. The benchmark bypasses
-the disk cache and changes only the OCCT parallel meshing option.
-
-```sh
-pnpm verify:large-step --url=http://127.0.0.1:18965/ --model="$STEP_FILE" --model-only --single-open --check-stream --member-states --mesh-threads=1 --save-states=/tmp/mz-serial.json
-pnpm verify:large-step --url=http://127.0.0.1:18965/ --model="$STEP_FILE" --model-only --single-open --check-stream --member-states --mesh-threads=4 --compare-states=/tmp/mz-serial.json
-```
+See [Prism kernel updates and limitations](docs/prism-pwa.md) for the build procedure.
 
 ## Known limits
 
 - glTF files that reference external `.bin`/textures by relative path only work when those files are
   opened together with the `.gltf` (there is no server directory to fetch siblings from).
-- Units: STL, OBJ and BREP do not provide reliable source units. Their bounding boxes show file
+- Units: STL and OBJ do not provide reliable source units. Their bounding boxes show file
   coordinates until the user sets a source unit for that model, which rescales its scene geometry
   and dimensions. The separate display-unit selector only changes the readout.
 - Section fill uses closed contours from the source triangles. Open contours still display their intersections.
 - The graphics preset changes viewport detail. For an expensive STEP tessellation, select 快速 under
   CAD 精度 before importing. Large polygon meshes still submit their original surface triangles.
-- The OpenCascade engine is a one-time download per build and is then available offline.
+- The Prism engine is a one-time download per build and is then available offline.
   The sidebar footer reports its state; on a slow link the first STEP file is slow, later ones are not.
 - KTX2 texture support depends on the adapter's compressed texture capabilities.
 
@@ -535,7 +559,8 @@ same scope, preserving other applications hosted on the same origin.
 ## Package releases
 
 [Publish npm package](.github/workflows/publish-package.yml) checks the package on pull requests and
-publishes to GitHub Packages from `main`. The largest change since the previous release wins:
+publishes to GitHub Packages from `main` after the package checks, static tests and
+Chrome WebGPU regressions pass. The largest change since the previous release wins.
 
 | Commit message | Version increment |
 | --- | --- |
@@ -555,9 +580,6 @@ locally.
 
 ## License
 
-MIT — see `LICENSE`. Bundled third-party components keep their own terms: OpenCascade Technology,
-compiled through `occt-import-js` and shipped as a WebAssembly module under `occt/`, is LGPL-2.1 with
-the Open CASCADE exception. Both licence texts travel with the package
-(`occt/license.occt.txt`, `occt/license.occt-import-js.txt`). The module is replaceable via
-`configureCadAssets`. Its corresponding source and build instructions are in
-[occt-import-js 0.0.23](https://github.com/kovacsv/occt-import-js/tree/c2148e54b456b571238d35cac037d304053d64b2).
+MIT — see `LICENSE`. Bundled third-party components retain their own license terms.
+Both builds include the [meshoptimizer license](public/licenses/meshoptimizer.txt)
+under `licenses/meshoptimizer.txt`.

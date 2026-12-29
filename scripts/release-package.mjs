@@ -49,18 +49,18 @@ function packRelease(cwd, directory, { commit, version }, registry) {
   assert.equal(packaged.version, version);
   assert.equal(packaged.gitHead, commit);
   const files = new Set(pack.files.map(({ path }) => path));
+  assert.deepEqual([...files].filter(file => file.endsWith("/step-worker.js")), ["dist-lib/prism/step-worker.js"],
+    "Only the shared Prism STEP worker may ship");
   for (const file of [
     "LICENSE",
     "README.md",
     ".agents/skills/mz-3d-viewer/SKILL.md",
     "dist-lib/LICENSE.three.txt",
+    "dist-lib/licenses/meshoptimizer.txt",
     "dist-lib/index.js",
     "dist-lib/types/lib/index.d.ts",
-    "dist-lib/occt/step-worker.js",
-    "dist-lib/occt/occt-import-js.js",
-    "dist-lib/occt/occt-import-js.wasm",
-    "dist-lib/occt/license.occt.txt",
-    "dist-lib/occt/license.occt-import-js.txt"
+    "dist-lib/prism/step-worker.js", "dist-lib/prism/kernel.js", "dist-lib/prism/prism.wasm",
+    "dist-lib/prism/cad-batches.js", "dist-lib/prism/cad-disk-cache.js", "dist-lib/prism/face-clusters.js"
   ]) {
     assert(files.has(file), `Missing ${file} in ${pack.id}`);
   }

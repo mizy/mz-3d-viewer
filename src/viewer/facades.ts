@@ -1,6 +1,6 @@
 import type {
   DisplayStyle,
-  GraphicsMode,
+  GraphicsMode, Reconstruction,
   MaterialPreset,
   PickOptions,
   SurfaceHit,
@@ -94,6 +94,7 @@ export type ViewApi = Readonly<{
   setController(kind: ControllerKind): void;
   setGridVisible(visible: boolean): void;
   setGraphicsMode(mode: GraphicsMode): void;
+  setReconstruction(mode: Reconstruction): void;
   setEnvironment(enabled: boolean): void;
   setLightBackground(light: boolean): void;
   setScenePreset(preset: ScenePreset): void;
@@ -193,6 +194,7 @@ export function createStageApis(stage: Stage, loader: ModelLoader, clipping: Sec
       setController: kind => stage.setController(kind),
       setGridVisible: visible => stage.setGridVisible(visible),
       setGraphicsMode: mode => stage.setGraphicsMode(mode),
+      setReconstruction: mode => { stage.reconstruction = mode; },
       setEnvironment: enabled => stage.setEnvironment(enabled),
       setLightBackground: light => stage.setLightBackground(light),
       setScenePreset: preset => stage.setScenePreset(preset),

@@ -5,7 +5,7 @@
  * Caching rules:
  *   - hashed shell assets: cache-first (the file name changes on every build)
  *   - navigation: network-first with a revalidating request, falling back to the cached shell
- *   - the OpenCascade engine: cached into its own build-versioned cache the first time the page
+ *   - the Prism engine: cached into its own build-versioned cache the first time the page
  *     requests it (src/pwa/appEngine/cadEngineWarm.ts drives that download, see the comment there)
  */
 const BUILD = "__BUILD__";
@@ -54,19 +54,26 @@ function isCadEngine(url) {
   return CAD_ENGINE.some((path) => url.pathname.endsWith(path.replace(/^\.\//, "")));
 }
 
+// Keep each bundled HTML page separate from the viewer shell, including offline.
+const shellUrls = new Set(PRECACHE
+  .map(({ url }) => new URL(url, self.location.href).href));
+
 async function handleNavigate(request) {
+  const path = new URL(request.url);
+  path.search = "";
+  const key = path.pathname.endsWith(".html") && shellUrls.has(path.href) ? path.href : "./index.html";
   try {
     const fresh = await fetch(new Request(request, { cache: "no-cache" }));
     if (fresh.ok) {
       const cache = await caches.open(SHELL_CACHE);
-      await cache.put(new Request("./index.html"), fresh.clone());
+      await cache.put(new Request(key), fresh.clone());
       return fresh;
     }
   } catch {
     // offline: fall through to the cached shell
   }
   const cache = await caches.open(SHELL_CACHE);
-  const cached = (await cache.match("./index.html")) || (await cache.match(request));
+  const cached = (await cache.match(key)) || (await cache.match(request));
   if (cached !== undefined) {
     return cached;
   }
@@ -76,7 +83,8 @@ async function handleNavigate(request) {
 async function handleAsset(request) {
   const cacheName = isCadEngine(new URL(request.url)) ? CAD_CACHE : SHELL_CACHE;
   const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  // Match bundled assets with the same URL-only keys used on install (Vary: Origin).
+  const cached = await cache.match(shellUrls.has(request.url) ? request.url : request);
   if (cached !== undefined) {
     return cached;
   }

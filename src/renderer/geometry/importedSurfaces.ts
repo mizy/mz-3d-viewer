@@ -1,3 +1,4 @@
+import { deferGeometry } from "../../data";
 import type { SurfaceDataset, AssemblyEntry, SurfacePart } from "../../data";
 import type { ParsedModel } from "../../loaders";
 import * as THREE from "three/webgpu";
@@ -29,10 +30,12 @@ function scenePath(mesh: THREE.Mesh, root: THREE.Object3D): AssemblyEntry[] | un
 }
 
 /** Import adapter for Three codecs. Keep render hierarchy and materials alongside a local-space CPU surface catalog. */
-export function importedSurfaceData(model: ParsedModel): SurfaceDataset {
+export function importedSurfaceData(model: ParsedModel, signal?: AbortSignal): SurfaceDataset {
+  signal?.throwIfAborted();
   const shared = new Map<THREE.BufferGeometry, Pick<SurfacePart, "position" | "normal" | "index" | "bounds">>();
   model.root.updateWorldMatrix(true, true);
-  const parts = partMeshes(model.root).map((mesh): SurfacePart => {
+  const meshes = partMeshes(model.root);
+  const parts = meshes.map((mesh): SurfacePart => {
     const geometry = mesh.geometry;
     let buffers = shared.get(geometry);
     if (!buffers) {
@@ -50,5 +53,7 @@ export function importedSurfaceData(model: ParsedModel): SurfaceDataset {
     return { ...buffers, name: mesh.name, assemblyPath: scenePath(mesh, model.root), localToModel: mesh.matrixWorld.toArray(),
       instanceMatrices: mesh instanceof THREE.InstancedMesh && mesh.instanceMatrix.array instanceof Float32Array ? mesh.instanceMatrix.array.subarray(0, mesh.count * 16) : undefined, faceRanges: new Uint32Array(0), color: tint ? [tint.r, tint.g, tint.b] : [1, 1, 1] };
   });
-  return { format: model.format, parts, warnings: model.warnings, sourceUnit: model.sourceUnit };
+  const data: SurfaceDataset = { format: model.format, parts, warnings: model.warnings, sourceUnit: model.sourceUnit };
+  if (model.format === "gltf") deferGeometry(data);
+  return data;
 }

@@ -1,3 +1,4 @@
+import type { PageRegistry } from "./pageRegistry";
 import type { CadBatchBuffers } from "../../data";
 import { createCadFrustum } from "./cadFrustum";
 import type { MeshOutline } from "./appearance";
@@ -8,7 +9,6 @@ type MemberDraw = {
   surface: THREE.Mesh;
   index: THREE.BufferAttribute;
   scratch?: Uint16Array;
-  mask: number;
 };
 
 type Batch = MemberDraw & {
@@ -18,19 +18,20 @@ type Batch = MemberDraw & {
   sourceMaterials: THREE.Material[];
   offsets: number[];
   packed: Uint16Array;
+  membership: Uint8Array;
+  full: boolean;
+  bytes: number;
   selected?: MemberDraw;
 };
 
-/** Set one indexed draw for the visible members. Only batches with a changed mask need work. */
-function setMembers({ packed, offsets }: Batch, draw: MemberDraw, mask: number): void {
-  if (mask === draw.mask) return;
-  draw.mask = mask;
-  // The worker caps each batch at 32 parts. The mask is an unsigned 32-bit word.
-  const first = 31 - Math.clz32(mask & -mask);
-  const last = 31 - Math.clz32(mask);
-  const span = last - first + 1;
-  if ((mask >>> first) === (0xffffffff >>> (32 - span))) {
-    // Includes the all-visible, isolate, and leading/trailing hidden member cases.
+/** Compact only fragmented membership. Slot count is independent of the GPU culling grid. */
+function setMembers({ packed, offsets, membership }: Batch, draw: MemberDraw, kind: number): void {
+  const first = membership.indexOf(kind);
+  const last = membership.lastIndexOf(kind);
+  if (first < 0) return;
+  let gap = first;
+  while (gap <= last && membership[gap] === kind) gap++;
+  if (gap > last) {
     if (draw.index.array !== packed) {
       draw.index.array = packed;
       draw.index.clearUpdateRanges();
@@ -39,13 +40,11 @@ function setMembers({ packed, offsets }: Batch, draw: MemberDraw, mask: number):
     draw.surface.geometry.setDrawRange(offsets[first], offsets[last + 1] - offsets[first]);
     return;
   }
-
-  // Keep the CPU cache immutable. Only a fragmented batch needs private scratch indices.
   draw.scratch ??= new Uint16Array(packed.length);
   draw.index.array = draw.scratch;
   let count = 0;
   for (let slot = first; slot <= last; slot++) {
-    if ((mask & (1 << slot)) === 0) continue;
+    if (membership[slot] !== kind) continue;
     const start = offsets[slot], end = offsets[slot + 1];
     draw.scratch.set(packed.subarray(start, end), count);
     count += end - start;
@@ -56,6 +55,15 @@ function setMembers({ packed, offsets }: Batch, draw: MemberDraw, mask: number):
   draw.surface.geometry.setDrawRange(0, count);
 }
 
+/** When the full batch represents every child, update just its shared world transform. */
+export class CadSurfaceGroup extends THREE.Group {
+  submittingBatches = false;
+  override updateMatrixWorld(force?: boolean): void {
+    if (this.submittingBatches) this.updateWorldMatrix(false, false);
+    else super.updateMatrixWorld(force);
+  }
+}
+
 /** @entry Draw unchanged CAD surfaces together and keep exact per-part materials for inspection. */
 export class CadSurfaceBatches {
   gpuCulling = false;
@@ -63,9 +71,12 @@ export class CadSurfaceBatches {
   readonly group = new THREE.Group();
   private readonly vertexMaterial = createCadFaceMaterial([1, 1, 1]);
   private readonly batches: Batch[] = [];
+  private readonly members = new WeakSet<THREE.Mesh>();
+  contains(mesh: THREE.Mesh) { return this.members.has(mesh); }
   private readonly coveredParts: THREE.Mesh[] = [];
 
-  constructor(private readonly root: THREE.Object3D, source: readonly THREE.Mesh[], buffers: readonly CadBatchBuffers[]) {
+  constructor(private readonly root: THREE.Object3D, source: readonly THREE.Mesh[], buffers: readonly CadBatchBuffers[],
+    private readonly registry: PageRegistry) {
     this.vertexMaterial.vertexColors = true;
     this.group.visible = false;
     this.group.matrixWorldAutoUpdate = false;
@@ -86,6 +97,8 @@ export class CadSurfaceBatches {
       geometry.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
       geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
       const parts = members.map(i => source[i]);
+      this.registry.track(geometry, bounds, this.root);
+      for (const part of parts) this.members.add(part);
       const offsets = [0];
       for (const part of parts) offsets.push(offsets[offsets.length - 1] + part.geometry.index!.count);
       // Batches come from the CAD surface adapter, which owns these per-part standard materials.
@@ -110,35 +123,69 @@ export class CadSurfaceBatches {
       const surface = new THREE.Mesh(geometry, original);
       surface.matrixAutoUpdate = false;
       this.group.add(surface);
-      this.batches.push({ surface, parts, offsets, original, sourceMaterials, packed: index, index: attribute, mask: 0 });
+      this.batches.push({ surface, parts, offsets, original, sourceMaterials, packed: index, index: attribute,
+        membership: new Uint8Array(parts.length), full: false,
+        bytes: index.byteLength + Object.values(geometry.attributes).reduce((n, a) => n + a.array.byteLength, 0) });
     }
   }
 
-  begin(material: THREE.Material | null, outlined?: ReadonlyMap<THREE.Object3D, MeshOutline>,
-    batchOutlines?: Map<THREE.Object3D, MeshOutline>): void {
-    if (!this.root.visible) return;
+  private beginFull(material: THREE.Material | null): boolean {
+    if (!(this.root instanceof CadSurfaceGroup) || !this.batches.length) return false;
+    let count = 0;
     for (const batch of this.batches) {
-      let ordinary = 0, selected = 0;
+      if (!batch.full) return false;
+      for (let i = 0; i < batch.parts.length; i++) {
+        const mesh = batch.parts[i];
+        if (!mesh.visible || mesh.parent !== this.root || mesh.material !== (material ?? batch.sourceMaterials[i])) return false;
+      }
+      count += batch.parts.length;
+    }
+    if (count !== this.root.children.length) return false;
+    for (const batch of this.batches) {
+      batch.surface.visible = true;
+      batch.surface.material = material ?? batch.original;
+    }
+    this.root.submittingBatches = true;
+    this.root.visible = false;
+    this.group.visible = true;
+    return true;
+  }
+
+  begin(material: THREE.Material | null, outlined?: ReadonlyMap<THREE.Object3D, MeshOutline>,
+    batchOutlines?: Map<THREE.Object3D, MeshOutline>, allowFull = false): void {
+    if (!this.root.visible) return;
+    if (allowFull && !outlined?.size && this.beginFull(material)) return;
+    for (const batch of this.batches) {
+      let ordinary = 0, selected = 0, changed = false;
       let marks: MeshOutline | undefined;
       for (let slot = 0; slot < batch.parts.length; slot++) {
         const part = batch.parts[slot];
-        if (!part.visible || part.material !== (material ?? batch.sourceMaterials[slot])) continue;
-        const outline = outlined?.get(part);
-        if (outline) {
-          // Face and hover detail still draw their exact per-part groups.
-          if (!batchOutlines || outline.body !== "selected" || outline.marks.length) continue;
-          selected |= 1 << slot;
-          marks = outline;
-        } else ordinary |= 1 << slot;
-        this.coveredParts.push(part);
-        part.visible = false;
+        let kind = 0;
+        if (part.visible && part.material === (material ?? batch.sourceMaterials[slot])) {
+          const outline = outlined?.get(part);
+          if (!outline) { kind = 1; ordinary++; }
+          else if (batchOutlines && outline.body === "selected" && !outline.marks.length) {
+            kind = 2;
+            selected++;
+            marks = outline;
+          }
+        }
+        if (batch.membership[slot] !== kind) {
+          batch.membership[slot] = kind;
+          changed = true;
+        }
+        if (kind) {
+          this.coveredParts.push(part);
+          part.visible = false;
+        }
       }
+      batch.full = ordinary === batch.parts.length;
       const base = material ?? batch.original;
       batch.surface.visible = (ordinary | selected) !== 0;
       if (batch.selected) batch.selected.surface.visible = false;
       if (!batch.surface.visible) continue;
       batch.surface.material = base;
-      setMembers(batch, batch, (ordinary || selected) >>> 0);
+      if (changed) setMembers(batch, batch, ordinary ? 1 : 2);
       if (!marks || !batchOutlines) continue;
       if (!ordinary) {
         batchOutlines.set(batch.surface, marks);
@@ -146,7 +193,7 @@ export class CadSurfaceBatches {
         const draw = batch.selected ??= this.createSelectedDraw(batch, base);
         draw.surface.material = base;
         draw.surface.visible = true;
-        setMembers(batch, draw, selected >>> 0);
+        if (changed) setMembers(batch, draw, 2);
         batchOutlines.set(draw.surface, marks);
       }
     }
@@ -164,7 +211,22 @@ export class CadSurfaceBatches {
     const surface = new THREE.Mesh(geometry, material);
     surface.matrixAutoUpdate = false;
     this.group.add(surface);
-    return { surface, index, mask: 0 };
+    return { surface, index };
+  }
+
+  /** Keep packed CAD indices and member identity. Only complete ordinary batches can be deferred. */
+  admit() {
+    if (!this.group.visible) return;
+    for (const batch of this.batches) {
+      if (!batch.surface.visible) continue;
+      const key = batch.surface.geometry;
+      if (!this.registry.inView(key)) {
+        batch.surface.visible = false;
+        if (batch.selected) batch.selected.surface.visible = false;
+      } else if (!this.registry.admit(key, batch.bytes, () => key.dispose()) && batch.full) {
+        batch.surface.visible = false;
+      }
+    }
   }
 
   cull(renderer: THREE.WebGPURenderer, camera: THREE.Camera): void {
@@ -173,13 +235,17 @@ export class CadSurfaceBatches {
     this.frustum.update(renderer, camera, this.root);
     for (const [slot, batch] of this.batches.entries()) {
       // Partial membership can change the index layout. Keep its ordinary draw.
-      if (batch.surface.visible && batch.mask === (0xffffffff >>> (32 - batch.parts.length))) {
+      if (batch.surface.visible && batch.full) {
         this.frustum.bind(batch.surface.geometry, slot);
       }
     }
   }
 
   end(): void {
+    if (this.root instanceof CadSurfaceGroup && this.root.submittingBatches) {
+      this.root.submittingBatches = false;
+      this.root.visible = true;
+    }
     if (this.frustum) for (const batch of this.batches) batch.surface.geometry.setIndirect(null);
     this.group.visible = false;
     for (const part of this.coveredParts) part.visible = true;
@@ -189,6 +255,7 @@ export class CadSurfaceBatches {
   dispose(): void {
     this.frustum?.dispose();
     for (const { surface, selected } of this.batches) {
+      this.registry.untrack(surface.geometry);
       surface.geometry.dispose();
       selected?.surface.geometry.dispose();
     }

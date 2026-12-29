@@ -15,7 +15,7 @@ const NO_COMPRESSED_TEXTURES = {
 export type ParseOptions = Readonly<{
   /** Sibling files the model references: `.mtl`, `.bin`, textures. */
   companions?: readonly File[];
-  /** OpenCascade tessellation quality for STEP / IGES / BREP. Defaults to "standard". */
+  /** Prism tessellation quality for STEP / IGES. Defaults to "standard". */
   quality?: CadQuality;
   signal?: AbortSignal;
   onProgress?: (progress: LoadProgress & { file: File }) => void;

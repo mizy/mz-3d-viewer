@@ -1,4 +1,4 @@
-import { createRenderer, type GraphicsMode, type TransparencyMode } from "../renderer";
+import { createRenderer, type GraphicsMode, type Reconstruction, type TransparencyMode } from "../renderer";
 import { Stage, ResourceScope, toDisposable, type ScenePreset } from "../viewer";
 import type { CadQuality } from "../loaders/cpu";
 import type { ParsedModel } from "../loaders";
@@ -6,7 +6,7 @@ import * as THREE from "three/webgpu";
 import type { ParseOptions } from "./parse";
 
 export type ViewerOptions = Readonly<{
-  /** OpenCascade tessellation quality for CAD imports. Defaults to "standard". */
+  /** Prism tessellation quality for CAD imports. Defaults to "standard". */
   quality?: CadQuality;
   /** Canvas clear colour. Defaults to the app's near-black. */
   background?: number;
@@ -14,6 +14,7 @@ export type ViewerOptions = Readonly<{
   edges?: boolean;
   /** Viewport quality during motion. Defaults to adaptive navigation. */
   graphicsMode?: GraphicsMode;
+  reconstruction?: Reconstruction;
   /** Background, lighting and reflection preset. Defaults to the dark studio. */
   scenePreset?: ScenePreset;
   /** Translucent blend order. Defaults to weighted order-independent blending. */
@@ -24,6 +25,8 @@ export type ModelViewer = Readonly<{
   /** The underlying stage: camera, section planes, display modes, picking. */
   stage: Stage;
   models: Stage["models"];
+  volume: Stage["volume"];
+  geometry: Stage["geometry"];
   commands: Stage["commands"];
   backend: "webgpu";
   load: (input: File | readonly File[], options?: ParseOptions) => Promise<ParsedModel[]>;
@@ -41,6 +44,7 @@ export type ModelViewer = Readonly<{
 export async function createModelViewer(canvas: HTMLCanvasElement, options: ViewerOptions = {}): Promise<ModelViewer> {
   const renderer = await createRenderer(canvas);
   const stage = new Stage(renderer, canvas, options.quality);
+  if (options.reconstruction !== undefined) stage.view.setReconstruction(options.reconstruction);
   if (options.graphicsMode !== undefined) stage.setGraphicsMode(options.graphicsMode);
   if (options.scenePreset !== undefined) stage.setScenePreset(options.scenePreset);
   if (options.transparencyMode !== undefined) stage.setTransparencyMode(options.transparencyMode);
@@ -60,11 +64,13 @@ export async function createModelViewer(canvas: HTMLCanvasElement, options: View
   }
 
   function clear(): void {
+    stage.geometry.clear();
+    stage.volume.clear();
     stage.models.clear();
   }
 
   return {
-    stage, models: stage.models, commands: stage.commands,
+    stage, models: stage.models, geometry: stage.geometry, volume: stage.volume, commands: stage.commands,
     backend: "webgpu",
     load,
     clear,

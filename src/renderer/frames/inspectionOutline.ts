@@ -41,8 +41,10 @@ function createSceneOutputs(scenePass: ReturnType<typeof pass>, weighted: boolea
 }
 
 /** @entry Resolve scene color and inspection masks with a shared depth and clipping setup. */
-export function createInspectionOutline(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, weighted = false) {
-  const scenePass = pass(scene, camera);
+export function createInspectionOutline({ renderer, scene, camera, weighted, ray }: {
+  renderer: THREE.WebGPURenderer; scene: THREE.Scene; camera: THREE.Camera; weighted: boolean; ray: boolean;
+}) {
+  const scenePass = pass(scene, camera, ray ? { samples: 0 } : {});
   const { color, marksAt, protectedPixels } = createSceneOutputs(scenePass, weighted);
   const texel = uniform(new THREE.Vector2());
   const hasOutlines = uniform(true);

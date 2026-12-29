@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyMeshoptimizerLicense } from "./verify-meshoptimizer-license.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, "dist");
@@ -32,6 +33,7 @@ function sha256(buffer) {
 }
 
 async function main() {
+  await verifyMeshoptimizerLicense(root, dist);
   const files = (await listFiles(dist)).sort();
   const indexHtml = files.find((file) => file === "index.html");
   if (indexHtml === undefined) {

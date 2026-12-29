@@ -27,5 +27,12 @@ For SDK integration, local model inspection and regression commands, see the [vi
   to rendering or input, check WebGPU and inspect console and network errors.
   For startup changes, also check the unavailable-adapter state. Check idle work and resource lifetime when
   changing scheduling or shared geometry.
+- Before **every commit and push** the architecture fixtures and full source
+  scan must pass. Run `pnpm hooks:install` after cloning if lifecycle scripts
+  were disabled. The hooks check the staged snapshot and each outgoing ref tip.
+  Never bypass the hooks with `--no-verify` or loosen budgets to make a change
+  pass. Fix violations at the owning module. See the Git gate in
+  `docs/architecture.md`. Check lifetime, cancellation, buffer reuse and
+  on-demand rendering separately when affected.
 - Every Git commit message must append a poem or ci related to the change after
   the title and necessary body, before generated-by and other commit trailers.

@@ -15,6 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  regression:
+    if: github.repository == 'mizy/mz-3d-viewer' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
   check:
     runs-on: ubuntu-latest
     outputs:
@@ -59,7 +63,7 @@ jobs:
 
   publish:
     if: github.repository == 'mizy/mz-3d-viewer' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.outputs.version != ''
-    needs: check
+    needs: [check, regression]
     runs-on: ubuntu-latest
     permissions:
       contents: write

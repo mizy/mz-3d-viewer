@@ -1,5 +1,5 @@
 import { inAssembly } from "../data";
-import type * as THREE from "three/webgpu";
+import * as THREE from "three/webgpu";
 import type { ModelHandle } from "./modelHandle";
 
 /** Root first, then part visibility by stable source index. No GPU objects enter history. */
@@ -77,4 +77,16 @@ export class ModelVisibility {
     });
     this.changed(handle, true);
   }
+}
+
+export function visibleBounds(models: readonly ModelHandle[], volume: THREE.Box3 | null): THREE.Box3 {
+  const bounds = volume?.clone() ?? new THREE.Box3();
+  const box = new THREE.Box3();
+  for (const model of models) {
+    model.root.updateWorldMatrix(true, true);
+    model.root.traverseVisible(object => {
+      if ((object as THREE.Mesh).isMesh) bounds.union(box.setFromObject(object));
+    });
+  }
+  return bounds;
 }

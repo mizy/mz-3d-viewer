@@ -1,3 +1,4 @@
+import type { GeometryCluster } from "../contracts/geometryCluster";
 import type { MeasurementUnit } from "./units";
 import type { SurfacePart } from "../arrays/surface";
 
@@ -8,6 +9,8 @@ export type SurfaceDataset = {
   format: ModelFormat;
   sourceUnit: SourceUnit;
   parts: readonly SurfacePart[];
+  /** Parallel to parts. Ordered borrowed views, replaced atomically on a Prism update. */
+  clusters?: readonly (readonly GeometryCluster[])[];
   warnings: string[];
 };
 

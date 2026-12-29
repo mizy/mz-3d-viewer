@@ -21,7 +21,7 @@ import {
   SectionDisplay,
   cadFaceSpans,
   importedSurfaceData,
-  type TransparencyMode,
+  type TransparencyMode, type VolumeApi, type Reconstruction,
   explodeParts,
   sameEdge,
   type EdgeHit,
@@ -38,10 +38,10 @@ import {
   type PickOptions,
   FrameLoop,
   type GraphicsFrame,
+  type BudgetRoute,
   createInspectionLighting,
   type GraphicsMode,
   bindCadLayerDepth,
-  takeCadBatches,
   ViewportRenderer
 } from "../renderer";
 import {
@@ -67,7 +67,7 @@ import { ExplodeController } from "./explodeController";
 import { createStageApis } from "./facades";
 import type { CadQuality } from "../loaders/cpu";
 import { createModelLoader } from "./modelLoader";
-import { ModelVisibility } from "./modelVisibility";
+import { ModelVisibility, visibleBounds } from "./modelVisibility";
 import { createStageEvents } from "./stageEvents";
 export type { ModelHandle, ModelStats } from "./modelHandle";
 export type { DisplayStyle } from "../renderer";
@@ -100,12 +100,21 @@ export class Stage {
   private readonly sectionDisplay = new SectionDisplay(() => this.invalidate());
   private sectionRevision = 0;
   private readonly clipping = new SectionController(this.clippingGroup, {
+    volumeBounds: () => this.viewport.bounds,
     active: () => this.active, find: id => this.find(id), activate: id => this.setActive(id),
     clearHover: () => this.setHoveredSurface(null),
     invalidate: () => { this.invalidatePick(); this.invalidate(); },
     changed: () => this.events.fire("sectionsChanged")
   });
   private readonly viewport: ViewportRenderer;
+  get geometry() { return this.viewport.sources; }
+  get volume(): VolumeApi { return this.viewport.volume; }
+  get reconstruction(): Reconstruction { return this.viewport.reconstruction; }
+  set reconstruction(value: Reconstruction) {
+    this.viewport.reconstruction = value;
+    this.frameLoop.resetMotion();
+    this.invalidate();
+  }
   private readonly visibility = new ModelVisibility((handle, clearHover) => {
     if (clearHover) this.setHoveredSurface(null);
     this.edges.syncEdgeVisibility(handle);
@@ -158,7 +167,6 @@ export class Stage {
   readonly commands: StageCommands = new StageCommands(this);
   private readonly loader = createModelLoader(this, () => this.defaultQuality);
   private readonly apis = createStageApis(this, this.loader, this.clipping);
-  /** Grouped entry points: models, parts, materials, section, view, selection. */
   readonly models = this.apis.models;
   readonly parts = this.apis.parts;
   readonly materials = this.apis.materials;
@@ -173,12 +181,14 @@ export class Stage {
   constructor(renderer: THREE.WebGPURenderer, canvas: HTMLCanvasElement, private readonly defaultQuality: CadQuality = "standard") {
     this.renderer = renderer;
     this.canvas = canvas;
-    this.viewport = new ViewportRenderer(renderer, this.clippingGroup);
+    this.viewport = new ViewportRenderer(renderer, this.clippingGroup, () => this.frameLoop.invalidate(),
+      () => this.clipping.applySection());
     this.frameLoop = new FrameLoop(renderer, {
       camera: () => this.camera, target: () => this.controls.viewTarget,
-      hasVisibleGeometry: () => this.handles.some(model => model.root.visible),
+      playing: () => this.volume.visible && this.volume.playing,
+      hasVisibleGeometry: () => !!this.viewport.bounds || this.handles.some(model => model.root.visible),
       update: now => this.updateAnimation(now),
-      draw: (reduced, ratio) => this.drawFrame(reduced, ratio),
+      draw: (reduced, ratio, interactive, route) => this.drawFrame(reduced, ratio, interactive, route),
       afterDraw: () => {
         this.onRender?.();
         this.events.fire("render");
@@ -203,7 +213,7 @@ export class Stage {
     });
 
     this.navigation = new CameraNavigation(canvas, this.scene, {
-      bounds: () => this.active?.box ?? null,
+      bounds: () => this.active?.box ?? this.viewport.bounds,
       invalidate: () => this.invalidate(),
       onFrameBounds: (x, y, z) => this.grid.position.set(x, y, z),
       onPivotCleared: () => {
@@ -241,7 +251,7 @@ export class Stage {
     if (parsed.format === "gltf" || hasPoseMeshes(parsed.root)) this.animatedDepth.set(id, new AnimatedDepthBounds());
     refreshModelGeometry(handle);
     handle.hasCadEdges = handle.parts.some(({ mesh }) => cadFaceSpans(mesh.geometry) !== null);
-    this.attachCadBatches(handle);
+    this.viewport.attachCadBatches(handle);
     if (!loading && handle.hasCadEdges) bindCadLayerDepth(handle.data.parts, handle.parts);
     this.handles.push(handle);
     this.setActive(handle.id);
@@ -262,7 +272,7 @@ export class Stage {
     handle.hasCadEdges ||= meshes.some(mesh => cadFaceSpans(mesh.geometry) !== null);
     handle.appearance.applied = null;
     refreshModelGeometry(handle);
-    this.attachCadBatches(handle, meshes);
+    this.viewport.attachCadBatches(handle, meshes);
     this.updateAppearance(handle);
     this.updatePickModels();
     this.clipping.applySection();
@@ -280,12 +290,6 @@ export class Stage {
     if (handle.appearance.ghosted.size) this.edges.prepareGhostTopology(handle);
     this.invalidate();
     this.events.fire("modelsChanged");
-  }
-
-  private attachCadBatches(handle: ModelHandle, added?: readonly THREE.Mesh[]): void {
-    const buffers = takeCadBatches(handle.root);
-    if (!buffers.length) return;
-    this.viewport.attach(handle, added ?? handle.parts.map(({ mesh }) => mesh), buffers);
   }
 
   setBytes(handleId: string, bytes: number): void {
@@ -814,20 +818,13 @@ export class Stage {
   }
 
   fitToActive(animate = false): void {
-    const handle = this.active;
-    if (handle && !handle.box.isEmpty()) this.navigation.fitBounds(handle.box, animate);
+    const box = this.active?.box ?? this.viewport.bounds;
+    if (box && !box.isEmpty()) this.navigation.fitBounds(box, animate);
   }
 
   /** @entry Frame all visible geometry, without changing the active model. */
   fitToScene(): void {
-    const bounds = new THREE.Box3();
-    const box = new THREE.Box3();
-    for (const model of this.handles) {
-      model.root.updateWorldMatrix(true, true);
-      model.root.traverseVisible((object) => {
-        if ((object as THREE.Mesh).isMesh) bounds.union(box.setFromObject(object));
-      });
-    }
+    const bounds = visibleBounds(this.handles, this.viewport.bounds);
     if (!bounds.isEmpty()) this.navigation.fitBounds(bounds, true);
   }
 
@@ -860,7 +857,6 @@ export class Stage {
   get viewportAspect(): number { return this.navigation.viewportAspect; }
   rotateView(horizontal: number, vertical: number): void { this.navigation.rotateView(horizontal, vertical); }
 
-  // ---------------------------------------------------------------- frame loop
 
   get graphicsMode(): GraphicsMode { return this.frameLoop.graphicsMode; }
   get isNavigationReduced(): boolean { return this.frameLoop.isNavigationReduced; }
@@ -880,6 +876,7 @@ export class Stage {
 
   private syncDepthRange(): void {
     this.depthBounds.length = 0;
+    if (this.viewport.bounds) this.depthBounds.push(this.viewport.bounds);
     for (const model of this.handles) {
       if (!model.root.visible) continue;
       const pose = this.animatedDepth.get(model.id);
@@ -893,17 +890,20 @@ export class Stage {
     this.navigation.updateDepthRange(this.depthBounds);
   }
 
-  private drawFrame(reduced: boolean, ratio: number): GraphicsFrame {
+  private drawFrame(reduced: boolean, ratio: number, navigation = false,
+    route: BudgetRoute = reduced ? "combined" : "full"): GraphicsFrame {
     this.syncDepthRange();
     this.pivotGizmo.sync(this.camera, this.renderer);
     this.sectionDisplay.sync({ revision: this.sectionRevision, mode: this.sectionMode,
       width: this.edges.width, planes: this.clippingGroup.clippingPlanes, models: this.handles, activeId: this.active?.id ?? null });
     this.lighting.setDepthRange(this.camera.position.distanceTo(this.controls.target), this.navigation.viewRadius());
     return this.viewport.draw({ scene: this.scene, camera: this.camera,
-      models: this.handles, style: this.displayStyle, pixelRatio: ratio, reduced });
+      models: this.handles, style: this.style, pixelRatio: ratio, route, navigation,
+      outputRatio: navigation ? this.frameLoop.fullPixelRatio : ratio });
   }
 
   private updateAnimation(now: number): void {
+    this.viewport.volume.tick(now);
     this.explosion.update(this.handles, now);
     // Keep the press pose until the depth readback has resolved. Navigation input buffers its drag in the meantime.
     if (!this.pendingPivot || this.pendingPivot.aborted) this.navigation.update(now);

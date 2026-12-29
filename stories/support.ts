@@ -12,8 +12,7 @@ export const SAMPLES = {
   step: "step/cube-10x10.stp",
   stepCone: "step/conical-surface.step",
   stepAssembly: "step-sample.stp",
-  iges: "iges/cube-10x10.igs",
-  brep: "brep/as1_pe_203.brep"
+  iges: "iges/cube-10x10.igs"
 } as const;
 
 /** The mounted node itself, with the canvas and status helpers attached for stories. */

@@ -65,9 +65,10 @@ async function nativePickDevice(): Promise<GPUDevice | undefined> {
   // Three r187 does not request primitive-index itself. Preserve the adapter's other standard
   // features (notably compressed textures) when supplying our own device.
   const adapter = await navigator.gpu.requestAdapter();
-  if (!adapter?.features.has("primitive-index")) return undefined;
+  if (!adapter) return undefined;
   const features = Array.from(adapter.features).filter(name => !name.startsWith("chromium-"));
-  return adapter.requestDevice({ requiredFeatures: features as GPUFeatureName[] });
+  const maxBufferSize = Math.min(adapter.limits.maxBufferSize, 1024 ** 3);
+  return adapter.requestDevice({ requiredFeatures: features as GPUFeatureName[], requiredLimits: { maxBufferSize } });
 }
 
 export class WebGPUUnavailableError extends Error {
