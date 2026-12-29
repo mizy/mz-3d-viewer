@@ -44,17 +44,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Select the Mesa software Vulkan adapter
-        run: |
-          shopt -s nullglob
-          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          if (( ${#drivers[@]} == 0 )); then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
-            drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          fi
-          test -r "${drivers[0]:-}"
-          printf 'VK_DRIVER_FILES=%s\n' "${drivers[0]}" >> "$GITHUB_ENV"
       - name: Serve dist/ at the site root
         run: |
           node scripts/serve-dist.mjs / 8901 &

@@ -12,6 +12,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { packageGpuArgs } from "./chromeArgs.mjs";
 import { pivotPixels } from "./viewerUi.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -52,12 +53,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
 
-const gpuArgs = ["--enable-unsafe-webgpu"];
-if (process.platform === "linux") {
-  gpuArgs.push("--enable-features=Vulkan", "--use-angle=vulkan", "--disable-vulkan-surface");
-}
-if (process.platform === "darwin") gpuArgs.push("--use-angle=metal");
-const browser = await chromium.launch({ channel: "chrome", args: gpuArgs });
+const browser = await chromium.launch({ channel: "chrome", args: packageGpuArgs });
 const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
 const errors = [];
 page.on("pageerror", (error) => {
@@ -251,6 +247,9 @@ try {
   const painted = await checkInPage("Rendered GPU target", async () => {
     const { RenderTarget } = await import("/node_modules/three/build/three.webgpu.js");
     const { viewer, style, edges } = window.__pkg;
+    // A slow adapter can still be fitting the 3MF scene when the CPU-only checks finish.
+    viewer.stage.view.fit(false);
+    await viewer.stage.captureNextFrame();
     const { renderer, scene, camera } = viewer.stage;
     const target = new RenderTarget(64, 48);
     const previous = renderer.getRenderTarget();
@@ -387,13 +386,18 @@ try {
     await volume.showVortex({ method: "gaussian" });
     stage.view.fit(false);
     const before = await stage.captureNextFrame();
+    const first = stage.graphicsFrame.volume;
     volume.setMethod("ray-marching");
     const after = await stage.captureNextFrame();
+    const second = stage.graphicsFrame.volume;
     viewer.clear();
     await stage.captureNextFrame();
-    return before !== after && before.length > 10000 && after.length > 10000 && !volume.visible;
+    return { first, second, changed: before !== after, visible: volume.visible,
+      gaussianLength: before.length, rayLength: after.length, pages: stage.graphicsFrame.load.trackedPages };
   });
-  assert(volume, "SDK must load the packaged field worker, switch methods and release resources");
+  assert(volume.first === "gaussian" && volume.second === "ray-marching" && volume.changed &&
+    volume.gaussianLength > 10000 && volume.rayLength > 10000 && !volume.visible && volume.pages === 0,
+    `SDK volume switching and cleanup failed: ${JSON.stringify(volume)}`);
   const sources = await checkInPage("SDK geometry sources", async () => {
     const { viewer } = window.__pkg;
     const points = { kind: "points", bounds: [-1,-1,-1,1,1,1], positions: Float32Array.of(0,0,0) };

@@ -382,6 +382,10 @@ acceptance tests and local diagnostics.
 
 ## Verification
 
+The Linux browser jobs run Chrome with SwiftShader for both WebGPU and ANGLE.
+To reproduce their software rendering setup locally, run `MZ_SWIFTSHADER=1 pnpm verify --headless`
+or `MZ_SWIFTSHADER=1 pnpm verify:package` after the corresponding build.
+
 `pnpm verify` prints its check results; all of them run against a real Chrome and the built site served at
 `/mz-3d-viewer/` (the Pages layout, relative asset paths and SW scope included). It covers: backend
 detection, every file format, render output measured against a model-hidden baseline frame, edge /
@@ -437,7 +441,7 @@ export async function readPlateCentre(file: File) {
 }
 ```
 
-The `./data` package entry exports `readSurfaceData(file)` for ASCII/binary STL, STEP, IGES and triangular pressure
+The `./data` package entry exports `readSurfaceData(file)` for ASCII/binary STL, STEP, IGES, BREP and triangular pressure
 VTP. It returns part-local positions, triangle indices, CAD face ranges, units, fields and warnings as
 plain values and typed arrays. It can run in a browser with no WebGPU adapter or Three import map.
 Treat returned arrays as read-only. A part is identified by its index within the dataset; appending a
